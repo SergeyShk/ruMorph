@@ -35,7 +35,7 @@ In Windows PowerShell 5.1 the `>` redirection and a pipeline (`Get-Content text.
 
 - `text` - text: a blank line ends a paragraph. Tokens and sentences are found by the segmenter [anySeg](https://github.com/SergeyShk/anySeg) following the conventions of Universal Dependencies on which the context model is trained: hyphenated words by the UD guidelines («кто-то», «Ростова-на-Дону» is five tokens), numbers, dates and times («3,14», «12.10.2026», «12:30»), abbreviations and initials with their period («т. е.», «А. С.»), addresses, mentions and emoji; stress marks and soft hyphens stay in the token. A sentence may run across a line break: anySeg tells a line break inside a sentence from one of the author. A text without blank lines is analyzed in pieces of about 512 KB that end at a sentence boundary, and a line longer than a piece is split at a space: memory does not grow with the length of the input.
 - `tokens` - one token per line, an empty line separates sentences; spaces around the token and everything after a tab are ignored, so a table with the token in the first column works too. Analyze a list of separate words with `--no-context`: otherwise the model takes neighbouring words for a sentence.
-- `conllu` - [CoNLL-U](https://universaldependencies.org/format.html): the LEMMA, UPOS and FEATS columns are filled, while the other columns, comments, multiword tokens and empty nodes stay as they are. anySeg reads the CoNLL-U, as in the `anyseg` and `rusyntax` commands: a line of other than 10 columns, a wrong word number, a form missing from the `text` comment and a sentence without words are an error with the line number, and the sentences before it are analyzed.
+- `conllu` - [CoNLL-U](https://universaldependencies.org/format.html): the LEMMA, UPOS and FEATS columns are filled, while the other columns, comments, multiword tokens and empty nodes stay as they are. anySeg reads the CoNLL-U, as in the `rusyntax` command: a line of other than 10 columns, a wrong word number, a form missing from the `text` comment and a sentence without words are an error with the line number. Such a sentence is written as it is, and in the other formats the forms of its words are analyzed; the analysis goes on, and the sentences of the output follow those of the input.
 
 ``` bash
 printf '1\tМы\t_\t_\t_\t_\t2\tnsubj\t_\t_\n2\tстали\t_\t_\t_\t_\t0\troot\t_\t_\n' | rumorph -i conllu -f conllu
@@ -133,7 +133,7 @@ echo "Осел стоит у елки, а еще ее ждет еж." | rumorph 
 | Code | When |
 | :--- | :--- |
 | 0 | Success, including when the output is closed before the end (`rumorph text.txt \| head`) |
-| 1 | An input file is missing, cannot be read or is not in UTF-8, a line is not in UTF-8 (it is analyzed with U+FFFD), an invalid CoNLL-U line; the other files are still analyzed |
+| 1 | An input file is missing, cannot be read or is not in UTF-8, a line is not in UTF-8 (it is analyzed with U+FFFD), an invalid CoNLL-U sentence (it is written as it is); the other sentences and files are still analyzed |
 | 1 | The dictionary cannot be read, the own words file has an error (it is missing or not in UTF-8, an invalid line, a word does not inflect like its sample), the output file cannot be created or is an input file, the dictionary or the own words file; nothing is analyzed |
 | 1 | A write error; the analysis stops |
 | 2 | Invalid options |
