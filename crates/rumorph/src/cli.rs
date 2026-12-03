@@ -6,7 +6,6 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, IsTerminal, Read, Write};
-use std::iter::Peekable;
 use std::path::{Path, PathBuf};
 
 use anyseg::{Column, ConlluError, ConlluWriter, Document, Segmenter, read_conllu};
@@ -738,10 +737,7 @@ impl Writer<'_> {
             for sentence in sentences.start..sentences.end.min(count) {
                 let span = document.sentence(sentence).span;
                 let tokens = sentence_tokens(document, sentence, end);
-                self.write_tokens(
-                    Some(span.slice(document.text())),
-                    tokens.into_iter().peekable(),
-                )?;
+                self.write_tokens(Some(span.slice(document.text())), tokens.into_iter())?;
             }
         }
         Ok(())
@@ -920,10 +916,11 @@ impl Writer<'_> {
         failed: &mut dyn FnMut(usize, String),
     ) -> Result<(), Failure> {
         if input != Input::Conllu {
+            if block.words.is_empty() {
+                return Ok(());
+            }
             let tokens = block.words.iter().map(|word| Token { word, after: None });
-            return self
-                .write_tokens(None, tokens.peekable())
-                .map_err(Failure::Write);
+            return self.write_tokens(None, tokens).map_err(Failure::Write);
         }
         if block.lines.is_empty() {
             return Ok(());
@@ -975,14 +972,14 @@ impl Writer<'_> {
                     word: document.form(word),
                     after: None,
                 });
-                (self.write_tokens(text, tokens.peekable())).map_err(Failure::Write)?;
+                (self.write_tokens(text, tokens)).map_err(Failure::Write)?;
             }
         }
         Ok(())
     }
 
     /// Предложение CoNLL-U, которое anySeg не читает: в формате conllu - как есть, в других -
-    /// разбор форм его слов, чтобы предложения вывода шли, как во входе
+    /// разбор форм его слов, без слов - пустое, чтобы предложения вывода шли, как во входе
     fn write_unread(&mut self, block: &Block) -> io::Result<()> {
         if self.format == Format::Conllu {
             for line in &block.lines {
@@ -997,7 +994,7 @@ impl Writer<'_> {
             (fields.count() == 8 && id.parse::<usize>().is_ok()).then_some(form)
         });
         let tokens = words.map(|word| Token { word, after: None });
-        self.write_tokens(comment_text(&block.lines), tokens.peekable())
+        self.write_tokens(comment_text(&block.lines), tokens)
     }
 
     /// Разборы слов предложения: с контекстной моделью или каждого слова отдельно
@@ -1018,11 +1015,8 @@ impl Writer<'_> {
     fn write_tokens<'t>(
         &mut self,
         text: Option<&str>,
-        mut tokens: Peekable<impl Iterator<Item = Token<'t>>>,
+        tokens: impl Iterator<Item = Token<'t>>,
     ) -> io::Result<()> {
-        if tokens.peek().is_none() {
-            return Ok(());
-        }
         let collected: Vec<Token>;
         let mut tokens: Box<dyn Iterator<Item = Token<'t>> + '_> = match self.format {
             Format::Conllu => {
@@ -1908,9 +1902,12 @@ mod tests {
         let word = |id: &str, form: &str| format!("{id}\t{form}\t_\t_\t_\t_\t_\t_\t_\t_\n");
         let good = format!("# text = Мама\n{}\n", word("1", "Мама"));
         let bad = format!(
-            "# text = Мама мыла\n{}{}\n",
+            "# text = Мама мыла\n{}{}{}{}{}\n",
             word("1", "Мама"),
-            word("2", "рама")
+            word("1.1", "мыла"),
+            word("2-3", "рамааа"),
+            word("2", "рама"),
+            word("3", "аа")
         );
         let input = format!("{good}{bad}{good}");
         let (code, out, error) = dict.run(&["-i", "conllu", "-f", "conllu"], input.as_bytes());
@@ -1918,11 +1915,20 @@ mod tests {
         assert_eq!((code, out), (1, format!("{parsed}{bad}{parsed}")));
         assert_eq!(
             error,
-            "rumorph: -: строка 6: форма \"рама\" не совпадает с текстом предложения\n"
+            "rumorph: -: строка 7: форма \"рамааа\" не совпадает с текстом предложения\n"
         );
-        // В других форматах - разбор форм его слов
+        // В других форматах - разбор форм его слов, без пустых узлов и многословных токенов, а
+        // предложение без строк слов - пустое
         let (code, lemmas, _) = dict.run(&["-i", "conllu"], input.as_bytes());
-        assert_eq!((code, lemmas.as_str()), (1, "мама\nмама рама\nмама\n"));
+        assert_eq!((code, lemmas.as_str()), (1, "мама\nмама рама аа\nмама\n"));
+        let columns = format!("{good}{}{good}", bad.replace("_\n", "_\t\n"));
+        let (code, lemmas, _) = dict.run(&["-i", "conllu"], columns.as_bytes());
+        assert_eq!((code, lemmas.as_str()), (1, "мама\n\nмама\n"));
+        let (_, jsonl, _) = dict.run(&["-i", "conllu", "-f", "jsonl"], columns.as_bytes());
+        assert_eq!(
+            jsonl.lines().nth(1),
+            Some("{\"text\": \"Мама мыла\", \"tokens\": []}")
+        );
         let (code, out, error) =
             dict.run(&["-i", "conllu", "-f", "conllu"], "# newdoc\n\n".as_bytes());
         assert_eq!((code, out.as_str()), (1, "# newdoc\n\n"));
