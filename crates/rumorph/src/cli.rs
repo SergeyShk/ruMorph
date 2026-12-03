@@ -305,14 +305,24 @@ fn execute(
     for file in files {
         let path = Path::new(&file);
         let name = path.display().to_string();
-        let result = if file == "-" {
-            writer.process(input, stdin)
-        } else {
-            match File::open(path) {
-                Ok(mut opened) => writer.process(input, &mut opened),
-                Err(err) => Err(Failure::Open(open_error(path, &err))),
+        let mut unread = false;
+        let result = {
+            let mut failed = |line: usize, message: String| {
+                report(format!("{name}: строка {line}: {message}"));
+                unread = true;
+            };
+            if file == "-" {
+                writer.process(input, stdin, &mut failed)
+            } else {
+                match File::open(path) {
+                    Ok(mut opened) => writer.process(input, &mut opened, &mut failed),
+                    Err(err) => Err(Failure::Open(open_error(path, &err))),
+                }
             }
         };
+        if unread {
+            code = 1;
+        }
         match result {
             Ok(None) => {}
             Ok(Some(line)) => {
@@ -331,10 +341,6 @@ fn execute(
             }
             Err(Failure::Encoding(line)) => {
                 report(format!("{name}: файл не в UTF-8 (строка {line})"));
-                code = 1;
-            }
-            Err(Failure::Input(line, message)) => {
-                report(format!("{name}: строка {line}: {message}"));
                 code = 1;
             }
             Err(Failure::Write(err)) => return write_error(&err, &mut report).max(code),
@@ -480,8 +486,6 @@ enum Failure {
     /// Файл в другой кодировке: UTF-16 или неверные байты раньше первой строки UTF-8; номер
     /// строки, на которой это видно
     Encoding(usize),
-    /// Неверная строка входа: номер и что не так
-    Input(usize, String),
     Write(io::Error),
 }
 
@@ -533,7 +537,12 @@ impl Writer<'_> {
     /// Читает вход построчно и пишет разбор каждого предложения: текст - как только пустая
     /// строка или конец входа закончили абзац; вывод - номер первой строки не в UTF-8, если
     /// такая была: неверные байты заменяются на U+FFFD
-    fn process(&mut self, input: Input, reader: &mut dyn Read) -> Result<Option<usize>, Failure> {
+    fn process(
+        &mut self,
+        input: Input,
+        reader: &mut dyn Read,
+        failed: &mut dyn FnMut(usize, String),
+    ) -> Result<Option<usize>, Failure> {
         let mut reader = BufReader::with_capacity(INPUT_BUFFER, reader);
         self.flush_pending().map_err(Failure::Write)?;
         // Кодировка видна по началу входа: ASCII в начале файла в другой кодировке не выводится
@@ -606,7 +615,7 @@ impl Writer<'_> {
             match input {
                 Input::Text => {}
                 _ if text.trim().is_empty() => {
-                    self.write_block(input, &block)?;
+                    self.write_block(input, &block, failed)?;
                     block = Block::default();
                 }
                 Input::Tokens => {
@@ -624,7 +633,7 @@ impl Writer<'_> {
                 }
             }
         }
-        self.write_block(input, &block)?;
+        self.write_block(input, &block, failed)?;
         self.ready = self.text.len();
         self.write_ready().map_err(Failure::Write)?;
         Ok(invalid)
@@ -902,9 +911,14 @@ impl Writer<'_> {
     }
 
     /// Предложение из токенов или CoNLL-U. Предложение CoNLL-U читает anySeg (`read_conllu`),
-    /// как команды `anyseg` и `rusyntax`, а в формате conllu оно записывается, как прочитано,
-    /// с заполненными LEMMA, UPOS и FEATS
-    fn write_block(&mut self, input: Input, block: &Block) -> Result<(), Failure> {
+    /// как команда `rusyntax`, а в формате conllu оно записывается, как прочитано, с заполненными
+    /// LEMMA, UPOS и FEATS; ошибку предложения, которое anySeg не читает, получает `failed`
+    fn write_block(
+        &mut self,
+        input: Input,
+        block: &Block,
+        failed: &mut dyn FnMut(usize, String),
+    ) -> Result<(), Failure> {
         if input != Input::Conllu {
             let tokens = block.words.iter().map(|word| Token { word, after: None });
             return self
@@ -916,15 +930,19 @@ impl Writer<'_> {
         }
         let mut text = block.lines.join("\n");
         text.push_str("\n\n");
-        let mut documents = read_conllu(&text).map_err(|err| {
-            // Ошибку предложения целиком anySeg ставит на пустую строку после него
-            let line = if err.line > block.lines.len() {
-                0
-            } else {
-                err.line - 1
-            };
-            Failure::Input(block.start + line, conllu_message(&err))
-        })?;
+        let mut documents = match read_conllu(&text) {
+            Ok(documents) => documents,
+            Err(err) => {
+                // Ошибку предложения целиком anySeg ставит на пустую строку после него
+                let line = if err.line > block.lines.len() {
+                    0
+                } else {
+                    err.line - 1
+                };
+                failed(block.start + line, conllu_message(&err));
+                return self.write_unread(block).map_err(Failure::Write);
+            }
+        };
         for document in &mut documents {
             if self.format == Format::Conllu {
                 let words: Vec<&str> = (0..document.word_count())
@@ -950,11 +968,7 @@ impl Writer<'_> {
                 self.end_sentence().map_err(Failure::Write)?;
                 continue;
             }
-            // Текст jsonl - комментарий `# text` предложения, как он записан
-            let text = block.lines.iter().find_map(|line| {
-                let comment = line.strip_prefix('#')?;
-                comment.trim_start().strip_prefix("text = ")
-            });
+            let text = comment_text(&block.lines);
             for sentence in 0..document.sentence_count() {
                 let words = document.sentence(sentence).words;
                 let tokens = words.map(|word| Token {
@@ -965,6 +979,25 @@ impl Writer<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Предложение CoNLL-U, которое anySeg не читает: в формате conllu - как есть, в других -
+    /// разбор форм его слов, чтобы предложения вывода шли, как во входе
+    fn write_unread(&mut self, block: &Block) -> io::Result<()> {
+        if self.format == Format::Conllu {
+            for line in &block.lines {
+                writeln!(self.output, "{line}")?;
+            }
+            writeln!(self.output)?;
+            return self.end_sentence();
+        }
+        let words = block.lines.iter().filter_map(|line| {
+            let mut fields = line.split('\t');
+            let (id, form) = (fields.next()?, fields.next()?);
+            (fields.count() == 8 && id.parse::<usize>().is_ok()).then_some(form)
+        });
+        let tokens = words.map(|word| Token { word, after: None });
+        self.write_tokens(comment_text(&block.lines), tokens.peekable())
     }
 
     /// Разборы слов предложения: с контекстной моделью или каждого слова отдельно
@@ -1332,6 +1365,14 @@ fn lemma<'a>(analyses: &'a [Analysis], word: &str) -> Cow<'a, str> {
         Some(analysis) => Cow::Borrowed(&analysis.lemma),
         None => Cow::Owned(word.to_lowercase()),
     }
+}
+
+/// Текст предложения CoNLL-U - комментарий `# text`, как он записан
+fn comment_text(lines: &[String]) -> Option<&str> {
+    lines.iter().find_map(|line| {
+        let comment = line.strip_prefix('#')?;
+        comment.trim_start().strip_prefix("text = ")
+    })
 }
 
 /// Ошибка чтения CoNLL-U anySeg по-русски, как у команды `rusyntax`; незнакомая - как есть
@@ -1862,27 +1903,29 @@ mod tests {
     #[test]
     fn reads_conllu_like_anyseg() {
         let dict = TestDictionary::new();
-        // CoNLL-U читает anySeg: предложения до неверного разобраны, ошибка - с номером строки
-        // файла; `# text` не по формам и блок из одних комментариев - ошибки
+        // CoNLL-U читает anySeg: предложение, которое он не читает (`# text` не по формам, блок из
+        // одних комментариев), выводится как есть, ошибка - с номером строки файла, разбор идет дальше
         let word = |id: &str, form: &str| format!("{id}\t{form}\t_\t_\t_\t_\t_\t_\t_\t_\n");
         let good = format!("# text = Мама\n{}\n", word("1", "Мама"));
-        let input = format!(
-            "{good}# text = Мама мыла\n{}{}",
+        let bad = format!(
+            "# text = Мама мыла\n{}{}\n",
             word("1", "Мама"),
             word("2", "рама")
         );
+        let input = format!("{good}{bad}{good}");
         let (code, out, error) = dict.run(&["-i", "conllu", "-f", "conllu"], input.as_bytes());
-        assert_eq!(code, 1);
-        assert!(
-            out.starts_with("# text = Мама\n1\tМама\tмама\tNOUN"),
-            "{out}"
-        );
+        let parsed = "# text = Мама\n1\tМама\tмама\tNOUN\t_\tCase=Nom|Gender=Fem|Number=Sing\t_\t_\t_\t_\n\n";
+        assert_eq!((code, out), (1, format!("{parsed}{bad}{parsed}")));
         assert_eq!(
             error,
             "rumorph: -: строка 6: форма \"рама\" не совпадает с текстом предложения\n"
         );
-        let (code, _, error) = dict.run(&["-i", "conllu"], "# newdoc\n\n".as_bytes());
-        assert_eq!(code, 1);
+        // В других форматах - разбор форм его слов
+        let (code, lemmas, _) = dict.run(&["-i", "conllu"], input.as_bytes());
+        assert_eq!((code, lemmas.as_str()), (1, "мама\nмама рама\nмама\n"));
+        let (code, out, error) =
+            dict.run(&["-i", "conllu", "-f", "conllu"], "# newdoc\n\n".as_bytes());
+        assert_eq!((code, out.as_str()), (1, "# newdoc\n\n"));
         assert_eq!(error, "rumorph: -: строка 1: в предложении нет слов\n");
     }
 
