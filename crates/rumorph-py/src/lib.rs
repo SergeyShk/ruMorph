@@ -924,14 +924,15 @@ fn package_version() -> String {
 
 /// Восстановление анализатора из pickle: анализатор с тем же путем к словарю, разборы которого
 /// есть в потоке (pickle разборов не создает анализатор на каждый разбор), иначе новый со словарем
-/// файла, а если файла уже нет - со словарем, загруженным из него в процессе
+/// файла, а если файла уже нет - со словарем, загруженным из него в процессе. Порядок аргументов
+/// и значения по умолчанию - формат pickle прежних версий
 #[pyfunction]
-#[pyo3(signature = (path, verify=false, words=None))]
+#[pyo3(signature = (path, words=None, verify=false))]
 fn _analyzer(
     py: Python<'_>,
     path: Option<PathBuf>,
-    verify: bool,
     words: Option<String>,
+    verify: bool,
 ) -> PyResult<Py<Analyzer>> {
     let explicit = path.is_some();
     let path = Analyzer::resolve(py, path)?;
@@ -1151,11 +1152,11 @@ impl Analyzer {
     fn __reduce__<'py>(
         &self,
         py: Python<'py>,
-    ) -> Reduced<'py, (Option<PathBuf>, bool, Option<Py<PyString>>)> {
+    ) -> Reduced<'py, (Option<PathBuf>, Option<Py<PyString>>, bool)> {
         let restore = py.import("rumorph._rumorph")?.getattr("_analyzer")?;
         let words = self.words.object.as_ref().map(|words| words.clone_ref(py));
         let path = self.explicit.then(|| self.path.clone());
-        Ok((restore, (path, self.verify, words)))
+        Ok((restore, (path, words, self.verify)))
     }
 
     /// Путь к файлу словаря
@@ -1378,17 +1379,33 @@ impl Analyzer {
             || PyValueError::new_err("предложения документа не идут подряд по всем его словам");
         let (mut ranges, mut next) = (Vec::new(), 0);
         for sentence in sentences.try_iter()? {
-            let words = sentence_attribute(&sentence?, intern!(py, "words"))?;
+            let words = attribute(
+                &sentence?,
+                intern!(py, "words"),
+                "Предложение документа должно быть объектом с words",
+            )?;
             let words = words
                 .try_iter()
                 .map_err(|_| type_error("Слова предложения должны быть набором", &words))?;
             let (mut start, mut count) = (next, 0);
             for word in words {
                 if count == 0 {
-                    let index = sentence_attribute(&word?, intern!(py, "index"))?;
+                    let word = word?;
+                    let index = attribute(
+                        &word,
+                        intern!(py, "index"),
+                        "Слово документа должно быть объектом с номером index",
+                    )?;
+                    // У строки и списка index - метод: тип слова в ошибке показывает, что не так
                     start = index
                         .extract::<isize>()
-                        .map_err(|_| type_error("Номер слова должен быть целым числом", &index))?
+                        .map_err(|_| {
+                            let message = format!(
+                                "Номер index слова типа {} должен быть целым числом",
+                                type_name(&word)
+                            );
+                            type_error(&message, &index)
+                        })?
                         .try_into()
                         .map_err(|_| unordered())?;
                 }
@@ -2018,12 +2035,7 @@ fn own_words(words: &Bound<'_, PyAny>) -> PyResult<Vec<OwnWord>> {
         let Ok(word) = word.cast::<PyString>() else {
             return Err(type_error("Свое слово должно быть строкой", &word));
         };
-        let Some((like, pos)) = sample_strings(&sample) else {
-            return Err(type_error(
-                "Образец должен быть строкой или парой строк «образец, часть речи»",
-                &sample,
-            ));
-        };
+        let (like, pos) = sample_strings(&sample)?;
         let pos = pos.map(|pos| lossy(&pos)).transpose()?;
         result.push((lossy(word)?, lossy(&like)?, pos));
     }
@@ -2033,17 +2045,28 @@ fn own_words(words: &Bound<'_, PyAny>) -> PyResult<Vec<OwnWord>> {
 /// Образец и часть речи: строка или пара строк
 fn sample_strings<'py>(
     sample: &Bound<'py, PyAny>,
-) -> Option<(Bound<'py, PyString>, Option<Bound<'py, PyString>>)> {
+) -> PyResult<(Bound<'py, PyString>, Option<Bound<'py, PyString>>)> {
+    let message = "Образец должен быть строкой или парой строк «образец, часть речи»";
     if let Ok(like) = sample.cast::<PyString>() {
-        return Some((like.clone(), None));
+        return Ok((like.clone(), None));
     }
-    let pair = sample
-        .cast::<PySequence>()
-        .ok()
-        .filter(|pair| pair.len().is_ok_and(|len| len == 2))?;
-    let like = pair.get_item(0).ok()?.cast_into::<PyString>().ok()?;
-    let pos = pair.get_item(1).ok()?.cast_into::<PyString>().ok()?;
-    Some((like, Some(pos)))
+    let Ok(pair) = sample.cast::<PySequence>() else {
+        return Err(type_error(message, sample));
+    };
+    let size = pair.len()?;
+    if size != 2 {
+        return Err(PyTypeError::new_err(format!(
+            "{message}, а не {} из {size} элементов",
+            type_name(sample)
+        )));
+    }
+    let string = |at: usize| {
+        pair.get_item(at)?.cast_into::<PyString>().map_err(|err| {
+            let name = type_name(&err.into_inner());
+            PyTypeError::new_err(format!("{message}, а элемент {at} - {name}"))
+        })
+    };
+    Ok((string(0)?, Some(string(1)?)))
 }
 
 /// Флаг `name` - bool, без значения - `default`; иначе TypeError по-русски
@@ -2068,18 +2091,6 @@ fn document_attribute<'py>(
     )
 }
 
-/// Слова предложения документа или номер его слова
-fn sentence_attribute<'py>(
-    object: &Bound<'py, PyAny>,
-    name: &Bound<'py, PyString>,
-) -> PyResult<Bound<'py, PyAny>> {
-    attribute(
-        object,
-        name,
-        "У предложения документа должны быть words, у слова - index",
-    )
-}
-
 /// Атрибут объекта; без него - TypeError `message` с исходным AttributeError причиной: его дает
 /// и ошибка внутри свойства объекта
 fn attribute<'py>(
@@ -2100,11 +2111,14 @@ fn attribute<'py>(
 
 /// TypeError с типом полученного значения: «Слово должно быть строкой, а не int»
 fn type_error(message: &str, value: &Bound<'_, PyAny>) -> PyErr {
-    let name = value
+    PyTypeError::new_err(format!("{message}, а не {}", type_name(value)))
+}
+
+fn type_name(value: &Bound<'_, PyAny>) -> String {
+    value
         .get_type()
         .name()
-        .map_or_else(|_| "?".into(), |name| name.to_string());
-    PyTypeError::new_err(format!("{message}, а не {name}"))
+        .map_or_else(|_| "?".into(), |name| name.to_string())
 }
 
 /// Количество для `agree`: целое - всё, у чего есть `__index__` (int, bool, numpy.int64),

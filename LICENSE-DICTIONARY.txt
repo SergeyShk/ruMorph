@@ -31,4 +31,7 @@ The ruMorph dictionary is an adaptation of that data and is distributed under th
 Creative Commons Attribution-ShareAlike 4.0 International License (CC BY-SA 4.0):
 https://creativecommons.org/licenses/by-sa/4.0/
 
+The file data/ru-context-check.tsv of the ruMorph sources has sentences of the development parts
+of UD_Russian-Taiga and UD_Russian-GSD, licensed under CC BY-SA 4.0 too.
+
 The ruMorph code is distributed under the MIT License (LICENSE.txt).

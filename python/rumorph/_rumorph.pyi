@@ -65,7 +65,7 @@ def _analysis(
     """Восстановление разбора из pickle"""
 
 def _analyzer(
-    path: str | PathLike[str] | None, verify: bool = False, words: str | None = None
+    path: str | PathLike[str] | None, words: str | None = None, verify: bool = False
 ) -> Analyzer:
     """Восстановление анализатора из pickle"""
 
