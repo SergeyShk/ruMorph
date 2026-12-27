@@ -42,7 +42,10 @@ def test_default_dictionary(morph):
     assert info["corpus_revision"] == "4580223"
     assert info["wiktionary"]["dump"] == "2026-10-01"
     assert info["wiktionary"]["file"].endswith("ru-wiktionary-20261001.jsonl.xz")
-    assert info["context"]["release"] == info["frequencies"]["release"] == "r2.19"
+    assert info["context"]["ud_release"] == info["frequencies"]["ud_release"] == "r2.19"
+    treebanks = dict.fromkeys(["UD_Russian-GSD", "UD_Russian-Taiga"], "CC BY-SA 4.0")
+    assert info["frequencies"]["treebanks"] == treebanks
+    assert info["context"]["treebanks"] == treebanks | {"UD_Russian-Poetry": "CC BY-SA 4.0"}
     assert info["context"]["parts"]["UD_Russian-Poetry"] == ["train"]
     assert info["paradigms"]["opencorpora_revision"] == "417258"
     assert info["paradigms"]["wiktionary_dump"] == "2026-10-01"
@@ -64,6 +67,7 @@ def test_dictionary_info_type(morph):
     hints = get_type_hints(rumorph.DictionaryInfo)
     for name in ("wiktionary", "frequencies", "context", "paradigms"):
         assert set(info[name]) == keys(hints[name])
+    assert (hints["context"], hints["paradigms"]) == (rumorph.ContextInfo, rumorph.ParadigmsInfo)
     assert set(info["context"]["corpus"]) == keys(get_type_hints(hints["context"])["corpus"])
 
 
@@ -556,7 +560,7 @@ class Document:
 
 def test_annotate(morph):
     document = anyseg.Segmenter("ru").segment("Мост сделан из стали.\n\nМы стали друзьями.")
-    morph.annotate(document)
+    assert morph.annotate(document) is document
     assert [word.lemma for word in document.sentences[0].words] == [
         "мост",
         "сделать",
@@ -578,7 +582,7 @@ def test_annotate(morph):
     # Документ - любой объект с тем же интерфейсом; разбор заменяет прежние столбцы
     own = Document(["Мы", "стали", "друзьями", "\u200b"], [[0, 1, 2], [3], []])
     own.columns["lemma"] = ["?"] * 4
-    morph.annotate(own)
+    assert morph.annotate(own) is own
     assert own.columns == {
         "lemma": ["мы", "стать", "друг", "\u200b"],
         "upos": ["PRON", "VERB", "NOUN", "X"],
@@ -608,13 +612,38 @@ def test_annotate(morph):
     for forms, sentences, message in (
         (["Мы", None], [[0, 1]], "Каждое слово должно быть строкой"),
         ("Мы", [[0]], "Ожидается набор слов"),
-        (["Мы"], [["0"]], "Номер слова должен быть целым числом, а не str"),
+        (["Мы"], [["0"]], "слова типа SimpleNamespace должен быть целым числом, а не str"),
     ):
         with pytest.raises(TypeError, match=message):
             morph.annotate(Document(forms, sentences))
     surrogate = Document(["\ud800"], [[0]])
     morph.annotate(surrogate)
     assert surrogate.columns["lemma"] == ["\ufffd"]
+
+
+def test_annotate_not_a_document(morph):
+    protocol = (
+        "Документ должен быть anyseg.Document или объектом с column, sentences и set_columns"
+    )
+    with pytest.raises(TypeError, match=f"^{protocol}, а не str$") as error:
+        morph.annotate("Мы стали друзьями.")
+    assert isinstance(error.value.__cause__, AttributeError)
+    document = Document(["Мы"], [[0]])
+    for sentences, message in (
+        ([["Мы"]], "Предложение документа должно быть объектом с words, а не list"),
+        (
+            [SimpleNamespace(words=["Мы"])],
+            "Номер index слова типа str должен быть целым числом, а не builtin_function_or_method",
+        ),
+        (
+            [SimpleNamespace(words=[0])],
+            "Слово документа должно быть объектом с номером index, а не int",
+        ),
+    ):
+        document.sentences = sentences
+        with pytest.raises(TypeError, match=f"^{message}$"):
+            morph.annotate(document)
+    assert document.columns == {}
 
 
 def test_lemmatize(morph):
@@ -687,7 +716,7 @@ def test_analysis(morph):
     assert len(set(morph.analyze("стали"))) == 6
     assert repr(first) == (
         "Analysis(word='ёж', lemma='ёж', pos='NOUN', "
-        "feats='Animacy=Anim|Case=Nom|Gender=Masc|Number=Sing', labels='', "
+        "feats={'Animacy': 'Anim', 'Case': 'Nom', 'Gender': 'Masc', 'Number': 'Sing'}, labels='', "
         f"prob={first.prob!r}, source='dictionary')"
     )
     assert repr(morph.analyze("мама")[0]).endswith("prob=1.0, source='dictionary')")
@@ -990,9 +1019,32 @@ def test_own_words():
     assert copied == analysis
     assert restored.analyze("вайбкодеру")[0].lemma == "вайбкодер"
     assert Analyzer(words={}).analyze("вайбкодерами")[0].source == "guess"
+    # Свои слова - только именованным аргументом
+    with pytest.raises(TypeError, match="positional"):
+        Analyzer(None, {"вайбкодер": "геймер"})
     # Образец-наречие дает одну форму: сравнительная степень другого корня не переносится
     adverb = Analyzer(words={"вайбово": "рано"}).analyze("вайбово")[0]
     assert (adverb.pos, [form.word for form in adverb.forms()]) == ("ADV", ["вайбово"])
+
+
+def test_own_words_sample_pair():
+    # Пара - кортеж или список, как из JSON; пустая часть речи - как без нее
+    words = json.loads('{"зечь": ["печь", "VERB"], "вайбкодер": ["геймер", ""]}')
+    morph = Analyzer(words=words)
+    assert {a.pos for a in morph.analyze("зечет")} == {"VERB"}
+    assert morph.analyze("вайбкодерами")[0].source == "dictionary"
+    assert pickle.loads(pickle.dumps(morph)).analyze("зечет") == morph.analyze("зечет")
+    with pytest.raises(ValueError, match="У образца «печь» лексемы разных частей речи"):
+        Analyzer(words={"зечь": ("печь", "")})
+    expected = "^Образец должен быть строкой или парой строк «образец, часть речи», а "
+    for pair, reason in (
+        (["геймер"], "не list из 1 элементов"),
+        (("геймер", "NOUN", ""), "не tuple из 3 элементов"),
+        (["геймер", None], "элемент 1 - NoneType"),
+        ({"геймер", "NOUN"}, "не set"),
+    ):
+        with pytest.raises(TypeError, match=f"{expected}{reason}$"):
+            Analyzer(words={"вайбкодер": pair})
 
 
 @pytest.mark.parametrize(
@@ -1062,10 +1114,9 @@ def test_own_words_errors(words, error, message):
 
 
 def test_own_words_with_separators():
-    # Табуляция, перевод строки и пустая часть речи не прячутся за копию с похожей записью
+    # Табуляция и перевод строки не прячутся за копию с похожей записью
     morph = Analyzer(words={"вайбкодер": "геймер"})
     for words in [
-        {"вайбкодер": ("геймер", "")},
         {"вайбкодер": "геймер\t"},
         {"вайбкодер": "геймер\t\nбумер\tвайбкодер"},
         {"кот\tстол": "NOUN"},

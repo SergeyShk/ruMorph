@@ -17,10 +17,11 @@ class CorpusInfo(TypedDict):
 
 
 class ContextInfo(TypedDict, total=False):
-    """Обучение контекстной модели: трибанки UD, релиз, части каждого трибанка, корпус и лицензия"""
+    """Обучение контекстной модели: трибанки UD с лицензиями, релиз UD, части каждого трибанка, корпус
+    и лицензия"""
 
-    treebanks: list[str]
-    release: str
+    treebanks: dict[str, str]
+    ud_release: str
     parts: dict[str, list[str]]
     corpus: CorpusInfo
     license: str
@@ -37,10 +38,10 @@ class ParadigmsInfo(TypedDict, total=False):
 
 
 class FrequenciesInfo(TypedDict, total=False):
-    """Частоты словаря: трибанки UD, релиз и лицензия"""
+    """Частоты словаря: трибанки UD с лицензиями, релиз UD и лицензия"""
 
-    treebanks: list[str]
-    release: str
+    treebanks: dict[str, str]
+    ud_release: str
     license: str
 
 

@@ -410,10 +410,10 @@ fn add_words(dictionary: Dictionary, paths: &[PathBuf]) -> Result<Dictionary, St
         .filter(|(_, _, line)| !(line.trim().is_empty() || line.trim_start().starts_with('#')))
         .map_while(|(file, number, line)| {
             at.set((file, number));
-            // Пробелы по краям полей - от выравнивания столбцов, пустая часть речи - не задана
+            // Пробелы по краям полей - от выравнивания столбцов
             let fields: Vec<&str> = line.split('\t').map(str::trim).collect();
             let word = match *fields.as_slice() {
-                [word, like] | [word, like, ""] => (word, Sample::from(like)),
+                [word, like] => (word, Sample::from(like)),
                 [word, like, pos] => (word, Sample::from((like, pos))),
                 _ => {
                     wrong.set(true);

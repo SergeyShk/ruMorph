@@ -3,7 +3,7 @@ from decimal import Decimal
 from fractions import Fraction
 from os import PathLike
 from pathlib import Path
-from typing import Literal, Protocol, SupportsIndex, final
+from typing import Literal, Protocol, SupportsIndex, TypeVar, final
 
 from ._types import DictionaryInfo
 
@@ -54,14 +54,16 @@ class _Document(Protocol):
         feats: Sequence[str | None],
     ) -> object: ...
 
+_D = TypeVar("_D", bound=_Document)
+
 @final
 class Analyzer:
     def __init__(
         self,
         path: str | PathLike[str] | None = None,
-        words: Mapping[str, str | tuple[str, str]] | None = None,
         *,
         verify: bool = False,
+        words: Mapping[str, str | Sequence[str]] | None = None,
     ) -> None: ...
     @property
     def path(self) -> Path: ...
@@ -72,6 +74,6 @@ class Analyzer:
     def analyze_sentence(
         self, words: Iterable[str], *, line_starts: Iterable[int] | None = None
     ) -> list[list[Analysis]]: ...
-    def annotate(self, document: _Document, *, context: bool = True) -> None: ...
+    def annotate(self, document: _D, *, context: bool = True) -> _D: ...
     def lemmatize(self, words: Iterable[str]) -> list[str]: ...
     def is_known(self, word: str) -> bool: ...

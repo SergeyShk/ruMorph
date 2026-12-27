@@ -6,29 +6,29 @@
 
 from ._rumorph import Analysis, Analyzer, FormNotFoundError, __version__
 
-# Тип описания словаря нужен только для аннотаций: модуль typing не грузится при импорте пакета
+# Типы описания словаря нужны только для аннотаций: модуль typing не грузится при импорте пакета
 TYPE_CHECKING = False
 if TYPE_CHECKING:
-    from ._types import DictionaryInfo
+    from ._types import ContextInfo, DictionaryInfo, ParadigmsInfo
 else:
     # Тайпчекеры этой функции не видят: опечатки в именах пакета они находят
     def __getattr__(name: str) -> object:
         """
-        Тип DictionaryInfo по первому обращению
+        Типы описания словаря по первому обращению
 
         Аргументы:
             name (str): Имя атрибута пакета
 
         Вывод:
-            object: Тип DictionaryInfo
+            object: Тип
 
         Исключения:
             AttributeError: Атрибута нет
         """
-        if name == "DictionaryInfo":
-            from ._types import DictionaryInfo
+        if name in ("ContextInfo", "DictionaryInfo", "ParadigmsInfo"):
+            from . import _types
 
-            return DictionaryInfo
+            return getattr(_types, name)
         raise AttributeError(f"module 'rumorph' has no attribute {name!r}")
 
 
@@ -37,4 +37,12 @@ __description__ = """Быстрый морфологический анализ�
 __author__ = "Шкарин Сергей"
 __author_email__ = "kouki.sergey@gmail.com"
 
-__all__ = ["Analysis", "Analyzer", "DictionaryInfo", "FormNotFoundError", "__version__"]
+__all__ = [
+    "Analysis",
+    "Analyzer",
+    "ContextInfo",
+    "DictionaryInfo",
+    "FormNotFoundError",
+    "ParadigmsInfo",
+    "__version__",
+]

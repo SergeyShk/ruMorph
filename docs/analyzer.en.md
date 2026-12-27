@@ -1,7 +1,7 @@
 # Analyzer
 
 ``` {.python .signature}
-Analyzer(path=None, words=None, *, verify=False)
+Analyzer(path=None, *, verify=False, words=None)
 ```
 
 Morphological analyzer: for a word form it finds all [analyses](analysis.md) in the OpenCorpora dictionary and the words of Wiktionary - the initial form, the part of speech and the [Universal Dependencies](https://universaldependencies.org/) features - and orders them by probability. The dictionary is loaded when the first analyzer is created: analyzers with the same dictionary file in a process share it, so a new analyzer is created instantly. The last loaded dictionary stays in the process even without analyzers, so process pool tasks and an analyzer created for a single call do not load the dictionary again.
@@ -25,7 +25,7 @@ Exceptions:
 === "Result"
 
     ```
-    Analysis(word='стали', lemma='стать', pos='VERB', feats='Aspect=Perf|Mood=Ind|Number=Plur|Tense=Past|VerbForm=Fin|Voice=Act', labels='intr', prob=0.9877829877829878, source='dictionary')
+    Analysis(word='стали', lemma='стать', pos='VERB', feats={'Aspect': 'Perf', 'Mood': 'Ind', 'Number': 'Plur', 'Tense': 'Past', 'VerbForm': 'Fin', 'Voice': 'Act'}, labels='intr', prob=0.9877829877829878, source='dictionary')
     ```
 
 ## Parameters
@@ -33,14 +33,14 @@ Exceptions:
 | Parameter | Type | Default | Description |
 | :-------- | :--- | :------ | :---------- |
 | `path` | `str` / `PathLike` | `None` | Path to the dictionary file; by default, the dictionary from the package |
-| `words` | `Mapping[str, str \| tuple[str, str]]` | `None` | [Own words](#words) and their samples |
 | `verify` | `bool` | `False` | Verify the whole dictionary: walk the automata and read the context model - for a file of an untrusted source |
+| `words` | `Mapping[str, str \| Sequence[str]]` | `None` | [Own words](#words) and their samples |
 
 The object keeps the dictionary path in `path` of type `Path`, read-only. The dictionary file is mapped into memory: processes with the same file share its memory, so every further process with an analyzer takes about 2.6 MB. While an analyzer exists, the file must not be overwritten in place, but it can be replaced with a new file; on Windows an open file can be neither replaced nor deleted. The last loaded dictionary stays open even after the analyzers are deleted - until a dictionary from another file is loaded or the process exits: to release the file of your own dictionary, for example before deleting it on Windows, delete its analyzers and analyses and create an analyzer with the package dictionary: `Analyzer()`. Loading checks the checksum and the structure of the tables of the dictionary but not every node of the automata: a deliberately crafted file with the right checksum loads and may crash the analysis. Load a dictionary of an untrusted source with `verify=True`: the check takes tens of milliseconds and is done once per dictionary; an analyzer from pickle verifies the dictionary the same way.
 
 ## Own words { #words }
 
-A word that is not in the dictionary can be added after a sample - a dictionary word that inflects the same way: «вайбкодер» like «геймер», «дрип» like «клип». The word and the sample are written in the same form, usually the initial one; stress marks, soft hyphens and look-alike Latin letters in them are normalized as in a query. The own word gets all forms of the sample with its own stem and then behaves like a dictionary word: `source` is `"dictionary"`, `is_known` finds it, `forms`, `inflect` and `agree` work. If the sample has lexemes of different parts of speech («печь» is a noun and a verb), the sample is a pair with the UD part of speech: `{"зечь": ("печь", "VERB")}`; otherwise the analyzer is not created. An own word listed earlier can be a sample too: `{"вайбкодер": "геймер", "промптер": "вайбкодер"}`. Own words belong to this analyzer only, and pickle saves them with it.
+A word that is not in the dictionary can be added after a sample - a dictionary word that inflects the same way: «вайбкодер» like «геймер», «дрип» like «клип». The word and the sample are written in the same form, usually the initial one; stress marks, soft hyphens and look-alike Latin letters in them are normalized as in a query. The own word gets all forms of the sample with its own stem and then behaves like a dictionary word: `source` is `"dictionary"`, `is_known` finds it, `forms`, `inflect` and `agree` work. If the sample has lexemes of different parts of speech («печь» is a noun and a verb), the sample is a pair with the UD part of speech, a tuple or a list: `{"зечь": ("печь", "VERB")}`; otherwise the analyzer is not created. An empty part of speech is none. An own word listed earlier can be a sample too: `{"вайбкодер": "геймер", "промптер": "вайбкодер"}`. Own words belong to this analyzer only, and pickle saves them with it.
 
 Own words are kept in a copy of the dictionary: about 5 MB for 20 thousand words and 10 MB for 100 thousand. Adding them takes more: the process grows by about 35 MB for 20 thousand words (by 60 MB if they are verbs: they have more forms) and by 140 MB for 100 thousand. Processes share the dictionary mapped into memory, but each process builds the copy itself. The last built copy stays in memory after the analyzers are deleted until another one is built or another dictionary is loaded: tasks of a process pool do not build it again.
 
@@ -191,14 +191,14 @@ Exceptions:
 
 ### Analysis of a document { #annotate }
 
-`annotate` · `None`
+`annotate` · `anyseg.Document`
 { .metric-meta }
 
 ``` {.python .signature}
 annotate(document, *, context=True)
 ```
 
-Analyzes a document of the segmenter [anySeg](https://github.com/SergeyShk/anySeg) in one call: the columns `lemma`, `upos` and `feats` of its words get the first analysis: in the context of the sentence, as with [`analyze_sentence`](#analyze_sentence), or without context, as with [`analyze`](#analyze), replacing the earlier values. anySeg finds the tokens and the sentences following the conventions of Universal Dependencies on which the context model is trained. The annotated document is written in CoNLL-U by its method `to_conllu`. anySeg is a separate package (`pip install anyseg`); any other object with the methods `column("form")` and `set_columns` and the sentences `sentences` whose words `words` have a number `index` fits too.
+Analyzes a document of the segmenter [anySeg](https://github.com/SergeyShk/anySeg) in one call: the columns `lemma`, `upos` and `feats` of its words get the first analysis - in the context of the sentence, as with [`analyze_sentence`](#analyze_sentence), or without context, as with [`analyze`](#analyze) - replacing the earlier values. The same document is returned. anySeg finds the tokens and the sentences following the conventions of Universal Dependencies on which the context model is trained. The annotated document is written in CoNLL-U by its method `to_conllu`. anySeg is a separate package (`pip install anyseg`); any other object with the methods `column("form")` and `set_columns` and the sentences `sentences` whose words `words` have a number `index` fits too.
 
 | Parameter | Type | Default | Description |
 | :-------- | :--- | :------ | :---------- |
@@ -208,15 +208,14 @@ Analyzes a document of the segmenter [anySeg](https://github.com/SergeyShk/anySe
 Exceptions:
 
 - `ValueError` - the context model is needed and the dictionary has none, or the sentences of the document do not run in order over all its words.
-- `TypeError` - the forms of the document are not strings or the number of a word is not an integer.
+- `TypeError` - the object is not a document, the forms of the document are not strings or the number of a word is not an integer.
 
 === "Code"
 
     ``` python
     from anyseg import Segmenter
 
-    document = Segmenter("ru").segment("Мост сделан из стали. Мы стали друзьями.")
-    morph.annotate(document)
+    document = morph.annotate(Segmenter("ru").segment("Мост сделан из стали. Мы стали друзьями."))
     [(word.form, word.lemma, word.upos) for word in document.sentences[1].words]
     ```
 
@@ -305,11 +304,11 @@ Exceptions:
 
 The package dictionary is built from the [OpenCorpora](https://opencorpora.org) dictionary and the words of [Wiktionary](https://ru.wiktionary.org) missing from it - nouns, proper names and adjectives («зумер», «джун»): about 3.8 million word forms in all. The probabilities of analyses come from the OpenCorpora corpus and are refined by the annotation of the Universal Dependencies treebanks [UD_Russian-Taiga](https://github.com/UniversalDependencies/UD_Russian-Taiga) and [UD_Russian-GSD](https://github.com/UniversalDependencies/UD_Russian-GSD): this way «ничего» is more often a pronoun than an adverb. Word forms missing from every corpus get equally probable analyses. The dictionary is distributed under the [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) license.
 
-The sources of the dictionary are described by the `dictionary_info` property - a new `dict` on every access: `source`, the revisions of the OpenCorpora dictionary and corpus (`opencorpora_revision`, `corpus_revision`), the lexemes of Wiktionary (`wiktionary`), the UD release and treebanks of the frequencies (`frequencies`) and of the training of the context model (`context`), the training of the paradigm class model (`paradigms`), the license (`license`), the number of word forms (`word_forms`) and the checksum of the file (`checksum`). A dictionary built by another tool has only the last two keys. The type of the value for annotations is `rumorph.DictionaryInfo`.
+The sources of the dictionary are described by the `dictionary_info` property - a new `dict` on every access: `source`, the revisions of the OpenCorpora dictionary and corpus (`opencorpora_revision`, `corpus_revision`), the lexemes of Wiktionary (`wiktionary`), the UD release and the treebanks with their licenses (`ud_release`, `treebanks`) of the frequencies (`frequencies`) and of the training of the context model (`context`), the training of the paradigm class model (`paradigms`), the license (`license`), the number of word forms (`word_forms`) and the checksum of the file (`checksum`). A dictionary built by another tool has only the last two keys. The types for annotations are `rumorph.DictionaryInfo` and, for the values of `context` and `paradigms`, `rumorph.ContextInfo` and `rumorph.ParadigmsInfo`.
 
 ## Threads and processes { #parallel }
 
-One analyzer can be used from several threads: `analyze_many`, `lemmatize`, `analyze_sentence` and `annotate` release the GIL and process lists and documents in parallel, and on the free-threaded Python (3.14t, 3.15t) `analyze`, `is_known`, `inflect` and `agree` run in parallel too. A shared analyzer is not slower than a separate one per thread, so there is no need for an analyzer per thread. Without the GIL threads are limited by deleting the analysis objects: `forms` hardly speeds up in threads and `analyze_many` on long lists speeds up weakly, so such lists are better analyzed in chunks of a thousand or two words. The analyzer and analyses are pickled, so they work with `multiprocessing` and joblib: processes share the dictionary mapped into memory, however many analyses they receive (each process builds the copy with [own words](#words) itself). A pickle keeps the dictionary path: unpickling takes the analyzer with the same path whose analyses are in the thread, otherwise loads the dictionary from the path or, if the file is gone, takes the dictionary loaded from it in the process. An analysis pickled with another version of the dictionary is found by its spelling, lemma and tag; if the dictionary has no such analysis, it is restored as saved, but without other forms, and if the dictionary has no such tag either, the analysis of the word with the same lemma and part of speech and the most matching features is taken (the gender of «Нидерландов», the future tense of «будет» from 0.3.0). Python 3.14 subinterpreters (`InterpreterPoolExecutor`) are not supported: use threads or processes. Passing analyses between processes costs more than the analysis itself, so in processes it is better to get lemmas and analysis fields, and analyses in threads. An anySeg document is pickled with its columns, but `annotate` annotates it in place and returns nothing: in processes, `pool.map(morph.annotate, documents)` annotates copies and leaves the parent documents empty. A process task annotates the document and returns it or, cheaper, `to_conllu()` or the columns it needs.
+One analyzer can be used from several threads: `analyze_many`, `lemmatize`, `analyze_sentence` and `annotate` release the GIL and process lists and documents in parallel, and on the free-threaded Python (3.14t, 3.15t) `analyze`, `is_known`, `inflect` and `agree` run in parallel too. A shared analyzer is not slower than a separate one per thread, so there is no need for an analyzer per thread. Without the GIL threads are limited by deleting the analysis objects: `forms` hardly speeds up in threads and `analyze_many` on long lists speeds up weakly, so such lists are better analyzed in chunks of a thousand or two words. The analyzer and analyses are pickled, so they work with `multiprocessing` and joblib: processes share the dictionary mapped into memory, however many analyses they receive (each process builds the copy with [own words](#words) itself). A pickle keeps the dictionary path: unpickling takes the analyzer with the same path whose analyses are in the thread, otherwise loads the dictionary from the path or, if the file is gone, takes the dictionary loaded from it in the process. An analysis pickled with another version of the dictionary is found by its spelling, lemma and tag; if the dictionary has no such analysis, it is restored as saved, but without other forms, and if the dictionary has no such tag either, the analysis of the word with the same lemma and part of speech and the most matching features is taken (the gender of «Нидерландов», the future tense of «будет» from 0.3.0). Python 3.14 subinterpreters (`InterpreterPoolExecutor`) are not supported: use threads or processes. Passing analyses between processes costs more than the analysis itself, so in processes it is better to get lemmas and analysis fields, and analyses in threads. An anySeg document is pickled with its columns: `pool.map(morph.annotate, documents)` returns annotated copies and leaves the parent documents empty. It is cheaper to return `to_conllu()` or the needed columns from a process.
 
 === "Code"
 

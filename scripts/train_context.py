@@ -47,7 +47,7 @@ from torch import nn
 import conventions
 from conventions import GSD, POETRY, TAIGA, harmonize
 from export_opencorpora import CORPUS as OPENCORPORA, corpus_revisions, download
-from export_ud import RELEASE, SOURCES as UD_SOURCES
+from export_ud import LICENSE, RELEASE, SOURCES as UD_SOURCES
 
 try:
     from rumorph import Analyzer
@@ -991,8 +991,8 @@ def main() -> None:
     train(model, f, dev, args, device)
     quantize_model(model)
     sources = {
-        "treebanks": sorted(SOURCES),
-        "release": RELEASE,
+        "treebanks": dict.fromkeys(sorted(SOURCES), LICENSE),
+        "ud_release": RELEASE,
         # Проверочные части выбирают эпоху; у Poetry - только обучающая
         "parts": {
             treebank: ["train", "dev"] if treebank in DEV_FILES else ["train"]
@@ -1002,7 +1002,7 @@ def main() -> None:
             "source": "opencorpora.org",
             "revision": next(corpus_revisions(args.data / corpus_file)),
         },
-        "license": "CC BY-SA 4.0",
+        "license": LICENSE,
     }
     write(args.output, vocab, tensors(model, args), args, sources)
     for name, (data, df) in dev.items():
