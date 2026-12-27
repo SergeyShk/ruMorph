@@ -20,8 +20,9 @@
     теги его разборов) и оценка каждого разбора скалярным произведением с вектором токена.
     Эпоха выбирается по full core на проверочных частях Taiga и GSD. Веса квантуются в int8
     по строкам и пишутся в файл `--output`, который `rumorph-build` вшивает в словарь; точность
-    квантованной модели печатается, а ее разборы первых предложений проверочных частей
-    пишутся в файл `--check` для тестов анализатора. Версии пакетов закреплены в train_context.py.lock; ruMorph -
+    квантованной модели печатается, а ее разборы предложений проверочных частей пишутся в файл
+    `--check` для тестов анализатора; `--check-only` пишет их по готовым весам `--output`, без
+    обучения. Версии пакетов закреплены в train_context.py.lock; ruMorph -
     сборка проекта (`--with-editable .`), кандидаты которой должны совпадать со словарем.
 
 Пример использования:
@@ -107,8 +108,9 @@ SUFFIX_MAX = 4
 PROB_EDGES = (1e-4, 1e-3, 0.01, 0.03, 0.1, 0.2, 0.35, 0.5, 0.65, 0.8, 0.9, 0.97, 0.995)
 MAGIC = b"RUMCTX\0\0"
 FORMAT = 1
-# Предложений каждой проверочной части в файле `--check`
-CHECK_SENTENCES = 10
+# Предложения каждой проверочной части в файле `--check`: первые и первые из тех, где у токена есть
+# разборы разных источников
+CHECK_SENTENCES, CHECK_MIXED = 10, 5
 
 
 def sentences(paths: list[Path]) -> list[list[tuple[str, str, str, dict[str, str]]]]:
@@ -461,6 +463,19 @@ class Vocabulary:
             full for full, count in full_counts.items() if count >= 5
         )
         self.inventory = inventory
+        self.index()
+
+    @classmethod
+    def of_file(cls, strings: dict[str, list[str]]) -> "Vocabulary":
+        """Таблицы файла весов (`read`)"""
+        vocab = cls.__new__(cls)
+        vocab.words, vocab.suffixes = strings["words"], strings["suffixes"]
+        vocab.tags, vocab.inventory = strings["tags"], strings["inventory"]
+        vocab.index()
+        return vocab
+
+    def index(self) -> None:
+        """Номера слов, окончаний и тегов"""
         self.word_id = {word: i + 2 for i, word in enumerate(self.words)}
         self.suffix_id = {key: i + 2 for i, key in enumerate(self.suffixes)}
         self.tag_id = {tag: i + 1 for i, tag in enumerate(self.tags)}
@@ -912,11 +927,80 @@ def write(
     path.write_bytes(MAGIC + struct.pack("<II", FORMAT, len(entries)) + b"".join(entries))
 
 
+def read(path: Path) -> tuple[Model, Vocabulary]:
+    """
+    Модель и таблицы файла весов (`write`)
+
+    Аргументы:
+        path (Path): Файл
+
+    Вывод:
+        tuple[Model, Vocabulary]: Модель с квантованными весами и таблицы
+
+    Исключения:
+        ValueError: Если это не файл весов этого формата или модель читает другие разборы
+    """
+    data = path.read_bytes()
+    if data[: len(MAGIC)] != MAGIC or struct.unpack_from("<I", data, len(MAGIC))[0] != FORMAT:
+        raise ValueError(f"{path}: не файл весов формата {FORMAT}")
+    at = len(MAGIC) + 8
+
+    def take(fmt: str) -> tuple:
+        nonlocal at
+        values = struct.unpack_from(fmt, data, at)
+        at += struct.calcsize(fmt)
+        return values
+
+    def array(dtype: str, count: int) -> np.ndarray:
+        nonlocal at
+        values = np.frombuffer(data, dtype, count, at)
+        at += values.nbytes
+        return values
+
+    def text(count: int) -> str:
+        return array("u1", count).tobytes().decode()
+
+    strings, matrices, config = {}, {}, []
+    for _ in range(struct.unpack_from("<I", data, len(MAGIC) + 4)[0]):
+        name = text(*take("<H"))
+        (kind,) = take("<B")
+        if kind == 0:
+            strings[name] = [text(*take("<I")) for _ in range(*take("<I"))]
+        elif kind == 3:
+            config = [int(value) for value in array("<u4", *take("<I"))]
+        elif kind == 4:
+            array("<f8", *take("<I"))
+        else:
+            rows, cols = take("<II")
+            scale = array("<f4", rows)[:, None] if kind == 2 else 1
+            values = array("i1" if kind == 2 else "<f4", rows * cols)
+            matrices[name] = values.reshape(rows, cols).astype(np.float32) * scale
+    if config[6:] != [KMAX, RANKS, SUFFIX_MAX]:
+        raise ValueError(f"{path}: модель читает другие разборы или окончания")
+    sizes = dict(zip(("d", "layers", "dw", "ds", "dc", "dshape"), config, strict=False))
+    vocab = Vocabulary.of_file(strings)
+    model = Model(vocab, argparse.Namespace(**sizes, dropout=0))
+    # Смещения LSTM в файле сложены: второе - ноль
+    state = {key: torch.zeros_like(value) for key, value in model.state_dict().items()}
+    for name, matrix in matrices.items():
+        _, *lstm = name.split(".")
+        if name.startswith("lstm"):
+            layer, direction, kind = lstm
+            key = {"ih": "weight_ih", "hh": "weight_hh", "bias": "bias_ih"}[kind]
+            name = f"lstm.{key}_l{layer}" + ("_reverse" if direction == "backward" else "")
+        elif not lstm:
+            name += ".weight"
+        state[name].copy_(torch.from_numpy(matrix).reshape(state[name].shape))
+    model.load_state_dict(state)
+    return model, vocab
+
+
 def write_check(model: Model, parts: list[tuple[Data, dict[str, np.ndarray]]], path: Path) -> None:
     """
-    Разборы первых предложений проверочных частей с вероятностями модели, по строке на разбор:
-    номера предложения и токена, токен, часть речи, признаки, источник и вероятность. Модель читает
-    из разбора только их; с ними тест сверяет анализатор
+    Разборы предложений проверочных частей с вероятностями модели, по строке на разбор: номера
+    предложения и токена, токен, часть речи, признаки, источник и вероятность; с ними тест
+    сверяет анализатор. Кроме них модель читает вероятности словаря: с другим словарем файл
+    пишется заново
 
     Аргументы:
         model (Model): Модель
@@ -928,7 +1012,10 @@ def write_check(model: Model, parts: list[tuple[Data, dict[str, np.ndarray]]], p
     for data, f in parts:
         lengths = np.diff(data.offsets)
         # Одно слово анализатор разбирает без модели
-        chosen = np.flatnonzero(lengths > 1)[:CHECK_SENTENCES]
+        usable = np.flatnonzero(lengths > 1)
+        mixed = np.array([len({a.source for a in found}) > 1 for found in data.analyses])
+        several = [s for s in usable if mixed[data.offsets[s] : data.offsets[s + 1]].any()]
+        chosen = np.union1d(usable[:CHECK_SENTENCES], several[:CHECK_MIXED])
         with torch.no_grad():
             x, tok, _, _ = batch(f, chosen, torch.device("cpu"))
             probs = torch.softmax(model.cpu()(x), -1).numpy()
@@ -960,6 +1047,20 @@ def quantize_model(model: Model) -> None:
                 parameter.copy_(torch.from_numpy(q.astype(np.float32) * scale[:, None]))
 
 
+def fetch(parts: dict[str, dict[str, str]], path: Path) -> None:
+    """
+    Загрузка файлов трибанков закрепленных коммитов
+
+    Аргументы:
+        parts (dict[str, dict[str, str]]): Трибанк - его файлы и их SHA-256
+        path (Path): Каталог
+    """
+    for treebank, files in parts.items():
+        base = f"https://raw.githubusercontent.com/UniversalDependencies/{treebank}/{SOURCES[treebank][0]}"
+        for file, digest in files.items():
+            download([f"{base}/{file}"], path / file, digest)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Обучение контекстной модели ruMorph")
     parser.add_argument(
@@ -980,6 +1081,11 @@ def main() -> None:
         default=Path("data/ru-context-check.tsv"),
         help="файл разборов с вероятностями модели для тестов анализатора",
     )
+    parser.add_argument(
+        "--check-only",
+        action="store_true",
+        help="записать только --check по весам --output, без обучения",
+    )
     parser.add_argument("--d", type=int, default=128)
     parser.add_argument("--layers", type=int, default=1)
     parser.add_argument("--dw", type=int, default=32)
@@ -995,16 +1101,27 @@ def main() -> None:
     parser.add_argument("--batch-tokens", type=int, default=4000)
     parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args()
+
+    def dev_parts() -> dict[str, Data]:
+        return {
+            name: Data(sentences([args.data / file for file in files]), morph)
+            for name, files in DEV.items()
+        }
+
+    if args.check_only:
+        fetch(DEV_FILES, args.data)
+        morph = Analyzer(args.dictionary)
+        model, vocab = read(args.output)
+        parts = [(data, featurize(data, vocab)) for data in dev_parts().values()]
+        write_check(model, parts, args.check)
+        return
     # Разметку корпуса OpenCorpora переводит rumorph-build: без cargo обучение упало бы после загрузок
     if shutil.which("cargo") is None:
         parser.error("нужен cargo: теги корпуса OpenCorpora переводит rumorph-build")
     torch.manual_seed(args.seed)
     device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
 
-    for treebank, (commit, files) in SOURCES.items():
-        for file, digest in files.items():
-            url = f"https://raw.githubusercontent.com/UniversalDependencies/{treebank}/{commit}/{file}"
-            download([url], args.data / file, digest)
+    fetch({treebank: files for treebank, (_, files) in SOURCES.items()}, args.data)
     corpus_file, urls, digest = OPENCORPORA
     download(urls, args.data / corpus_file, digest)
     morph = Analyzer(args.dictionary)
@@ -1017,10 +1134,7 @@ def main() -> None:
     pairs |= {(tag, "быть") for tag, lemma in pairs if lemma == "есть"}
     corpus = Corpus(corpus_sents, morph, derived(pairs))
     train_data = Merged([Data(sentences([args.data / file for file in TRAIN]), morph), corpus])
-    dev_data = {
-        name: Data(sentences([args.data / file for file in files]), morph)
-        for name, files in DEV.items()
-    }
+    dev_data = dev_parts()
     vocab = Vocabulary(train_data, args.words, args.suffixes, inventory)
     f = featurize(train_data, vocab)
     dev = {name: (data, featurize(data, vocab)) for name, data in dev_data.items()}

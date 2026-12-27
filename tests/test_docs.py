@@ -23,20 +23,25 @@ import rumorph
 
 ROOT = Path(__file__).parents[1]
 DOCS = ROOT / "docs"
-ALL_PAGES = sorted(DOCS.rglob("*.md"))
-PAGES = [path for path in ALL_PAGES if not path.name.endswith(".en.md")]
+READMES = [ROOT / "README.md", ROOT / "README.en.md"]
+ALL_PAGES = [*READMES, *sorted(DOCS.rglob("*.md"))]
+PAGES = [path for path in sorted(DOCS.rglob("*.md")) if not path.name.endswith(".en.md")]
 # Блок сигнатуры: ``` {.python .signature} с одним вызовом в одной строке
 SIGNATURE = re.compile(r"^``` \{\.python \.signature\}\n(\w+)\((.*)\)\n```$", re.MULTILINE)
-# Вкладки «Код» и «Результат»
+# Вкладки «Код» и «Результат»; пример, который не подошел под выражение, находит начало вкладки
+CODE_TAB = re.compile(r'=== "(?:Код|Code)"')
 EXAMPLES = re.compile(
-    r'=== "(?:Код|Code)"\n\n    ``` python\n(.*?)    ```\n\n'
+    CODE_TAB.pattern + r"\n\n    ``` python\n(.*?)    ```\n\n"
     r'=== "(?:Результат|Result)"\n\n    ```\n(.*?)    ```',
     re.DOTALL,
 )
-# Команда с текстом из echo или printf и ее вывод
+# Команда с текстом из echo или printf и ее вывод: блок команды и блок вывода или один блок с `$ `
+COMMAND = re.compile(r"^(?:\$ )?((?:echo|printf) [^\n]*\| rumorph[^\n]*)$", re.MULTILINE)
 COMMANDS = re.compile(
-    r"``` bash\n((?:echo|printf) [^\n]*\| rumorph[^\n]*)\n```\n\n``` ?(\w*)\n(.*?)\n```", re.DOTALL
+    COMMAND.pattern + r"\n(?:```\n\n``` ?(\w*)\n)?(.*?)\n(?=\$ |```)", re.MULTILINE | re.DOTALL
 )
+# Пример с приглашением `>>>`
+PROMPTS = re.compile(r"^ *``` ?python\n([^`]*?>>> .*?)^ *```", re.MULTILINE | re.DOTALL)
 FRACTION = re.compile(r"\d+\.\d+")
 CLASSES = [
     value
@@ -119,9 +124,10 @@ def test_signatures_match_the_code():
     assert found >= required, f"нет блоков сигнатур: {sorted(required - found)}"
 
 
-def every_page(test):
-    ids = [str(page.relative_to(DOCS)) for page in ALL_PAGES]
-    return pytest.mark.parametrize("page", ALL_PAGES, ids=ids)(test)
+def pages_with(pattern: re.Pattern[str]):
+    pages = [page for page in ALL_PAGES if pattern.search(page.read_text(encoding="utf-8"))]
+    ids = [str(page.relative_to(ROOT)) for page in pages]
+    return pytest.mark.parametrize("page", pages, ids=ids)
 
 
 def close(found: float | str, shown: float | str) -> bool:
@@ -134,12 +140,14 @@ def same(found: str, shown: str) -> bool:
     return FRACTION.split(found) == FRACTION.split(shown) and all(close(*p) for p in fractions)
 
 
-def begins(found: object, shown: object) -> bool:
-    """Значение JSON со страницы: списки на ней - начало настоящих"""
+def same_json(found: object, shown: object) -> bool:
+    """Значение JSON со страницы: из разборов на ней первые"""
     if isinstance(shown, dict):
-        return found.keys() == shown.keys() and all(begins(found[k], shown[k]) for k in shown)
+        if "analyses" in shown:
+            found = {**found, "analyses": found["analyses"][: len(shown["analyses"])]}
+        return found.keys() == shown.keys() and all(same_json(found[k], shown[k]) for k in shown)
     if isinstance(shown, list):
-        return len(found) >= len(shown) and all(map(begins, found, shown))
+        return len(found) == len(shown) and all(map(same_json, found, shown))
     return close(found, shown) if isinstance(shown, float) else found == shown
 
 
@@ -152,37 +160,38 @@ def run(code: str, namespace: dict) -> str:
     return output.getvalue()
 
 
-@every_page
+@pages_with(CODE_TAB)
 def test_examples(page):
+    text = page.read_text(encoding="utf-8")
+    examples = EXAMPLES.findall(text)
+    assert len(examples) == len(CODE_TAB.findall(text))
     namespace: dict = {}
-    for code, result in EXAMPLES.findall(page.read_text(encoding="utf-8")):
+    for code, result in examples:
         found = run(textwrap.dedent(code), namespace)
         # Длинные результаты на странице перенесены
         assert same("".join(found.split()), "".join(result.split())), (code, found)
 
 
-@every_page
+@pages_with(COMMAND)
 def test_commands(page):
-    for command, kind, shown in COMMANDS.findall(page.read_text(encoding="utf-8")):
-        source, text, pipe, program, *args = shlex.split(command)
+    text = page.read_text(encoding="utf-8")
+    commands = COMMANDS.findall(text)
+    assert len(commands) == len(COMMAND.findall(text))
+    for command, kind, shown in commands:
+        source, sentence, pipe, program, *args = shlex.split(command)
         assert (pipe, program) == ("|", "rumorph"), command
         if source == "printf":
-            text = text.replace("\\t", "\t").replace("\\n", "\n")
+            sentence = sentence.replace("\\t", "\t").replace("\\n", "\n")
         found = subprocess.run(
             [sys.executable, "-m", "rumorph", *args],
-            input=text.encode(),
+            input=sentence.encode(),
             capture_output=True,
             check=True,
         ).stdout.decode()
         if kind == "json":
-            assert begins(json.loads(found), json.loads(shown)), (command, found)
+            assert same_json(json.loads(found), json.loads(shown)), (command, found)
         else:
             assert same(found.strip(), shown), (command, found)
-
-
-def test_pages_have_examples():
-    for pattern in (EXAMPLES, COMMANDS):
-        assert any(pattern.search(page.read_text(encoding="utf-8")) for page in PAGES)
 
 
 def check_doctest(name: str, text: str) -> int:
@@ -205,8 +214,12 @@ def test_property_docstring_examples():
     assert sum(check_doctest("property", text) for text in texts) > 0
 
 
-@pytest.mark.parametrize("name", ["README.md", "README.en.md"])
-def test_readme_examples(name):
-    text = (ROOT / name).read_text(encoding="utf-8")
-    blocks = re.findall(r"^```python\n(.*?)^```", text, re.DOTALL | re.MULTILINE)
-    assert check_doctest(name, "\n".join(block for block in blocks if ">>>" in block)) > 0
+@pages_with(PROMPTS)
+def test_prompts(page):
+    # Примеры pymorphy3 на странице перехода не выполняются
+    blocks = [
+        textwrap.dedent(block)
+        for block in PROMPTS.findall(page.read_text(encoding="utf-8"))
+        if "pymorphy3" not in block
+    ]
+    assert check_doctest(page.name, "\n".join(blocks)) > 0

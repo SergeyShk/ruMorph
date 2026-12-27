@@ -78,6 +78,7 @@ endif
 	cargo clippy -p $(PACKAGE) --no-default-features -- -D warnings
 	cargo clippy -p $(PACKAGE) --no-default-features --features cli --all-targets -- -D warnings
 	cargo clippy -p $(PACKAGE) --all-features --all-targets -- -D warnings
+	RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features -p $(PACKAGE) -p rumorph-dict-ru
 
 test: deps dictionary ## Запустить тесты
 	uv run pytest

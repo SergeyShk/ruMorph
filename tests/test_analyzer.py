@@ -437,7 +437,7 @@ def test_model_as_trained(morph):
         sentence, token, form, *key, prob = line.split("\t")
         tokens = sentences.setdefault(sentence, {})
         tokens.setdefault(token, (form, []))[1].append((key, float(prob)))
-    assert len(sentences) == 20
+    assert len(sentences) >= 20
     for tokens in sentences.values():
         analyses = morph.analyze_sentence([form for form, _ in tokens.values()])
         for (form, expected), found in zip(tokens.values(), analyses, strict=True):
