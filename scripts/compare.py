@@ -617,13 +617,14 @@ def form_feats(token: Token) -> dict[str, str] | None:
 
     def agreement() -> dict[str, str]:
         """Признаки прилагательного и причастия: род - в единственном числе, одушевленность -
-        в винительном падеже, у кратких форм падежа нет (GSD его пишет)"""
-        gender = ("Gender",) if feats.get("Number") == "Sing" else ()
+        в винительном падеже мужского рода и множественного числа, у кратких форм падежа нет (GSD
+        его пишет)"""
+        singular = feats.get("Number") == "Sing"
+        gender = ("Gender",) if singular else ()
         if "Variant" in feats:
             return pick("Variant", "Number", *gender)
-        return pick(
-            "Case", "Number", *gender, *(("Animacy",) if feats.get("Case") == "Acc" else ())
-        )
+        animate = feats.get("Case") == "Acc" and not (singular and feats.get("Gender") != "Masc")
+        return pick("Case", "Number", *gender, *(("Animacy",) if animate else ()))
 
     if feats.get("Case", "Nom") not in PYMORPHY_GRAMMEMES["Case"]:
         return None
@@ -655,14 +656,16 @@ def form_feats(token: Token) -> dict[str, str] | None:
         return pick("VerbForm", "Mood", "Tense", "Number", *gender)
     ask = pick("VerbForm", "Mood", "Tense", "Number", "Person")
     # В SynTagRus «будет» - настоящее время, как «есть»
-    return ask | {"Tense": "Fut"} if token.word.lower().startswith("буд") else ask
+    future = lemma == "быть" and token.word.lower().startswith("буд")
+    return ask | {"Tense": "Fut"} if future else ask
 
 
 def inflection_tasks(text: list[list[Token]]) -> list[tuple[str, str, dict[str, str], str]]:
     """
-    Задачи словоизменения: изменяемые слова (`form_feats`) из русских букв без опечаток,
-    иностранных слов, сокращений и форм на -ся с леммой без него («строится» - «строить»):
-    `inflect` невозвратного глагола их не дает ни у одной из систем
+    Задачи словоизменения: изменяемые слова (`form_feats`) из русских букв без опечаток и форм
+    страдательного залога на -ся с леммой без него («строится» - «строить»): `inflect`
+    невозвратного глагола их не дает ни у одной из систем. Сокращения с полной леммой («млн» -
+    «миллион») остаются: признаков, по которым их можно отсеять, в трибанках нет
 
     Аргументы:
         text (list[list[Token]]): Эталонные предложения
@@ -674,11 +677,12 @@ def inflection_tasks(text: list[list[Token]]) -> list[tuple[str, str, dict[str, 
     for token in (token for sentence in text for token in sentence):
         lemma, form = token.lemma.lower(), token.word.lower()
         ask = form_feats(token)
-        if not ask or {"Typo", "Foreign", "Abbr"} & token.feats.keys():
+        if not ask or "Typo" in token.feats:
             continue
         if not RUSSIAN.fullmatch(lemma) or not RUSSIAN.fullmatch(form):
             continue
-        if token.pos == "VERB" and REFLEXIVE.search(form) and not REFLEXIVE.search(lemma):
+        passive = token.feats.get("Voice") == "Pass"
+        if passive and REFLEXIVE.search(form) and not REFLEXIVE.search(lemma):
             continue
         result.append((lemma, token.pos, ask, form))
     return result
@@ -726,8 +730,10 @@ def pymorphy_grammemes(feats: dict[str, str]) -> set[str]:
     elif form == "Conv":
         result.add("GRND")
     elif form == "Fin":
-        # «пойди», а не «пойдем» (`incl`)
-        result = result - {"2per"} | {"impr", "excl"} if feats["Mood"] == "Imp" else result
+        if feats["Mood"] == "Imp":
+            # Лица у повелительных форм нет: «пойди» - `excl`, «пойдем» - `incl`
+            who = "incl" if feats.get("Person") == "1" else "excl"
+            result = result - {"1per", "2per"} | {"impr", who}
         result.add("VERB")
     elif short:
         result.add("ADJS")
@@ -745,7 +751,11 @@ def pymorphy_inflector() -> Inflect:
     def inflect(lemma: str, pos: str, feats: dict[str, str]) -> str | None:
         candidates = [(p.normal_form, pymorphy_pos(p.tag), p) for p in morph.parse(lemma)]
         grammemes = pymorphy_grammemes(feats)
-        forms = (lexeme.inflect(grammemes) for lexeme in lexemes(candidates, lemma, pos))
+        # У форм безличного глагола лица нет: «хочется»
+        forms = (
+            lexeme.inflect(grammemes - {"3per"} if "Impe" in lexeme.tag else grammemes)
+            for lexeme in lexemes(candidates, lemma, pos)
+        )
         return next((form.word for form in forms if form), None)
 
     return inflect

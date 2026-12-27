@@ -39,7 +39,7 @@
 * **[Словоизменение](https://sergeyshk.github.io/ruMorph/inflection/)** - формы лексемы, форма по признакам UD, согласование с количеством
 * **[Команда rumorph](https://sergeyshk.github.io/ruMorph/cli/)** - разбор файлов и потоков: леммы, CoNLL-U, TSV, JSON Lines и текст с восстановленной «ё»
 * **[Переход с pymorphy](https://sergeyshk.github.io/ruMorph/migration/)** - соответствие вызовов pymorphy2 и pymorphy3, частей речи и граммем
-* **[Сравнение](https://sergeyshk.github.io/ruMorph/comparison/)** - точность и скорость в сравнении с pymorphy3, mystem, spaCy, Stanza и Slovnet, загрузка словаря и память
+* **[Сравнение](https://sergeyshk.github.io/ruMorph/performance/)** - точность и скорость в сравнении с pymorphy3, mystem, spaCy, Stanza и Slovnet, загрузка словаря и память
 
 > [!NOTE]
 > Ранняя версия: до 1.0 API может меняться между версиями 0.x, изменения описываются в заметках к выпускам.
@@ -303,7 +303,7 @@ ruMorph работает с тем же словарем OpenCorpora, что pym
 
 С контекстом (`analyze_sentence`) ruMorph по части речи, лемме и признакам вместе точнее всех теггеров на Taiga и GSD (90,6 и 81,8 % слов против 85,6 и 80,4 % у Stanza), а на SynTagRus идет вровень со Stanza (93,8 и 93,5 %), хотя Stanza обучена на SynTagRus. При этом он разбирает 139 тыс. токенов в секунду против 3 032 у Stanza. На короткий текст вместе с загрузкой ruMorph отвечает за 7 мс против 0,2-2 с у теггеров, процессы делят словарь, и каждый следующий добавляет 2,6 МБ. Замер - Apple M3 Pro, Python 3.11.
 
-Подробнее - в [документации](https://sergeyshk.github.io/ruMorph/comparison/): теггеры с контекстом, график скорости от объема текста, операции в сравнении с pymorphy3, память и как это измерено.
+Подробнее - в [документации](https://sergeyshk.github.io/ruMorph/performance/): теггеры с контекстом, график скорости от объема текста, операции в сравнении с pymorphy3, память и как это измерено.
 
 </details>
 

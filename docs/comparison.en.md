@@ -93,14 +93,14 @@ The default Stanza model is trained on SynTagRus, so its test part is Stanza's o
 
 ### Inflection { #inflection }
 
-The share of words whose form the system gives for the gold lemma, part of speech and features, %: nouns, adjectives and verbs, except for the forms of the lemma itself. For both systems it is `inflect` of the first analysis of the lemma that has such a form:
+The share of words whose form the system gives for the gold lemma, part of speech and features, %: nouns, adjectives and verbs, except for the forms of the lemma - the nominative singular and the infinitive - and passive forms in -ся («строится» of «строить»), which neither system gives for the lemma. For both systems it is `inflect` of the first analysis of the lemma that has such a form:
 
 | System | SynTagRus | Taiga | GSD |
 | :----- | :-------- | :---- | :-- |
 | ruMorph | **97.8** | **98.0** | 94.9 |
-| pymorphy3 | 97.7 | 97.7 | **95.4** |
+| pymorphy3 | 97.7 | 97.7 | **95.5** |
 
-The forms of both systems come from the OpenCorpora dictionary, so the results are close and most misses are shared: «(в) году» and «лет» of «год», «(пять) человек», the abbreviations «млн» and «тыс.». ruMorph gives the second locative with the `loc2` label (see [`inflect`](inflection.md#inflect)). On GSD pymorphy3 is ahead thanks to abbreviations («США», «км»): in ruMorph they do not decline and have no form with a case.
+Both dictionaries are based on OpenCorpora, and both systems guess the words out of the dictionary, so the results are close and most misses are shared: «(в) году» and «лет» of «год», «(пять) человек», the abbreviations «млн» and «тыс.». Both give the second locative («в году») only by a label of its own, `loc2` in ruMorph (see [`inflect`](inflection.md#inflect)). On GSD pymorphy3 is ahead thanks to abbreviations («США», «км»): in ruMorph they do not decline and have no form with a case.
 
 ## Speed { #speed }
 
