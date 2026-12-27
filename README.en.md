@@ -64,7 +64,7 @@ For Rust there is the [`rumorph`](https://crates.io/crates/rumorph) crate with t
 
 ## Quick start
 
-```python
+```pycon
 >>> from rumorph import Analyzer
 
 >>> morph = Analyzer()
@@ -86,7 +86,7 @@ Create the analyzer once: it loads the dictionary when created and can then be u
 
 The `analyze` method returns the analyses of a word form by descending probability (of an unknown word by lexemes) - `Analysis` objects with the lemma, the part of speech, the UD features, the dictionary labels, the probability and the source of the analysis. Case does not matter for the lookup but changes the shares of proper nouns («шаров» is «шар», «Шаров» is a surname), and the letter «е» may stand for «ё». Analyses are immutable: they can be compared, put into sets and pickled.
 
-```python
+```pycon
 >>> from rumorph import Analyzer
 
 >>> morph = Analyzer()
@@ -106,7 +106,7 @@ See the documentation: [analyzer](https://sergeyshk.github.io/ruMorph/en/analyze
 
 The `analyze_sentence` method orders the analyses of the words of a sentence using the neighbouring words: the first one is the analysis chosen by the context model, and the probability is its estimate in this sentence. The model (a BiLSTM, 0.9 MB) is trained on the UD_Russian-Taiga, UD_Russian-GSD and UD_Russian-Poetry treebanks and the OpenCorpora corpus and ships with the package dictionary; the words are the tokens of one sentence.
 
-```python
+```pycon
 >>> words = ["Я", "читаю", "книги"]
 >>> [analyses[0].feats.get("Case") for analyses in morph.analyze_many(words)]
 ['Nom', None, 'Gen']
@@ -131,7 +131,7 @@ Parts of speech and features follow the [Universal Dependencies](https://univers
 
 Features: case, number, gender, animacy, person, tense, aspect, mood, voice, verb form, degree, short form, proper name type, abbreviation, possessiveness, numeral type and form, pronoun type, reflexivity, indeclinability, negation. Lemmas follow SynTagRus too: «Ивановой» - «иванова», «важнейшей» - «важнейший», «денег» - «деньги». OpenCorpora grammemes that have no UD feature - style, transitivity, the second locative and others - are in the `labels`.
 
-```python
+```pycon
 >>> from rumorph import Analyzer
 
 >>> morph = Analyzer()
@@ -165,7 +165,7 @@ Numbers, signs, Latin script and abbreviations are analyzed by rules, their `sou
 
 The shares of ambiguous analyses come from the frequencies in the UD Taiga and GSD treebanks, the shares of proper nouns take the case into account: «Земли» is first of all the planet (PROPN), «земли» is NOUN.
 
-```python
+```pycon
 >>> from rumorph import Analyzer
 
 >>> morph = Analyzer()
@@ -194,7 +194,7 @@ For a word in Cyrillic that is not in the dictionary, the analyzer guesses the a
 *   A guessed analysis has forms, and they keep the capital letters: «Мак-Киннона» in the dative - «Мак-Киннону»
 *   A word that must be analyzed exactly can be added after a sample - a dictionary word that inflects the same way: `Analyzer(words={"вайбкодер": "геймер"})`
 
-```python
+```pycon
 >>> from rumorph import Analyzer
 
 >>> morph = Analyzer()
@@ -227,7 +227,7 @@ Every analysis knows its lexeme - all the forms of the word with the same lemma:
 
 If the lexeme has no such form, `inflect` and `agree` raise `FormNotFoundError`, and on a misspelled feature `inflect` raises `ValueError` listing the valid values.
 
-```python
+```pycon
 >>> from rumorph import Analyzer
 
 >>> morph = Analyzer()
