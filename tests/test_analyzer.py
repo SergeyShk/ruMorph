@@ -8,6 +8,7 @@ import pickle
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -733,6 +734,7 @@ def test_analysis(morph):
     first, second = morph.analyze("ёж")[:2]
     assert first == morph.analyze("еж")[0]
     assert first != second
+    assert first != "ёж"
     assert hash(first) == hash(morph.analyze("еж")[0])
     assert len(set(morph.analyze("стали"))) == 6
     assert repr(first) == (
@@ -1490,6 +1492,55 @@ def test_fork_while_building_models(morph, tmp_path, fork_tracebacks):
     finally:
         stop.set()
         thread.join()
+
+
+FORK_AT_FIRST_USE = """
+import os, pathlib, pickle, sys, threading, time  # pathlib: первый импорт сам держит замок
+import anyseg, rumorph
+
+path = os.path.join(os.path.dirname(rumorph.__file__), "data", "ru.dict")
+analyzer = rumorph.Analyzer(path)
+documents = [anyseg.Segmenter("ru").segment("Мама мыла раму.") for _ in range(51)]
+
+def annotate():
+    analyzer.annotate(documents.pop())
+
+def save():
+    assert str(pickle.loads(pickle.dumps(analyzer)).path) == path
+
+work = globals()[sys.argv[1]]
+sys.setswitchinterval(1e-6)
+thread = threading.Thread(target=work)
+thread.start()
+children = []
+while thread.is_alive() and len(children) < 50:
+    pid = os.fork()
+    if pid == 0:
+        work()
+        os._exit(0)
+    children.append(pid)
+failed = 0
+deadline = time.monotonic() + 10
+while children and time.monotonic() < deadline:
+    for child in children[:]:
+        pid, status = os.waitpid(child, os.WNOHANG)
+        if pid:
+            children.remove(child)
+            failed += status != 0
+    time.sleep(0.001)
+for pid in children:
+    os.kill(pid, 9)
+sys.exit(f"зависло {len(children)}, упало {failed}" if children or failed else 0)
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="нет fork")
+@pytest.mark.parametrize("work", ["annotate", "save"])
+def test_fork_while_a_thread_works_for_the_first_time(work):
+    # Созданное один раз в процессе создается заново только в новом процессе
+    command = [sys.executable, "-W", "ignore", "-c", FORK_AT_FIRST_USE, work]
+    for _ in range(5):
+        subprocess.run(command, check=True)
 
 
 def test_relative_path_pickles(morph, tmp_path, monkeypatch):

@@ -10,7 +10,7 @@ pip install rumorph
 
 === "pymorphy3"
 
-    ``` python
+    ``` pycon
     >>> import pymorphy3
     >>> morph = pymorphy3.MorphAnalyzer()
     >>> p = morph.parse("стали")[0]
@@ -25,7 +25,7 @@ pip install rumorph
 
 === "ruMorph"
 
-    ``` python
+    ``` pycon
     >>> import rumorph
     >>> morph = rumorph.Analyzer()
     >>> a = morph.analyze("стали")[0]

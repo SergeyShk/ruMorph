@@ -10,7 +10,7 @@ The dictionary is included in the package, no separate dictionary package is nee
 
 === "pymorphy3"
 
-    ``` python
+    ``` pycon
     >>> import pymorphy3
     >>> morph = pymorphy3.MorphAnalyzer()
     >>> p = morph.parse("стали")[0]
@@ -25,7 +25,7 @@ The dictionary is included in the package, no separate dictionary package is nee
 
 === "ruMorph"
 
-    ``` python
+    ``` pycon
     >>> import rumorph
     >>> morph = rumorph.Analyzer()
     >>> a = morph.analyze("стали")[0]
