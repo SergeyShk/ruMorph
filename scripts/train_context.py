@@ -20,7 +20,8 @@
     теги его разборов) и оценка каждого разбора скалярным произведением с вектором токена.
     Эпоха выбирается по full core на проверочных частях Taiga и GSD. Веса квантуются в int8
     по строкам и пишутся в файл `--output`, который `rumorph-build` вшивает в словарь; точность
-    квантованной модели печатается. Версии пакетов закреплены в train_context.py.lock; ruMorph -
+    квантованной модели печатается, а ее разборы первых предложений проверочных частей
+    пишутся в файл `--check` для тестов анализатора. Версии пакетов закреплены в train_context.py.lock; ruMorph -
     сборка проекта (`--with-editable .`), кандидаты которой должны совпадать со словарем.
 
 Пример использования:
@@ -106,6 +107,8 @@ SUFFIX_MAX = 4
 PROB_EDGES = (1e-4, 1e-3, 0.01, 0.03, 0.1, 0.2, 0.35, 0.5, 0.65, 0.8, 0.9, 0.97, 0.995)
 MAGIC = b"RUMCTX\0\0"
 FORMAT = 1
+# Предложений каждой проверочной части в файле `--check`
+CHECK_SENTENCES = 10
 
 
 def sentences(paths: list[Path]) -> list[list[tuple[str, str, str, dict[str, str]]]]:
@@ -909,6 +912,38 @@ def write(
     path.write_bytes(MAGIC + struct.pack("<II", FORMAT, len(entries)) + b"".join(entries))
 
 
+def write_check(model: Model, parts: list[tuple[Data, dict[str, np.ndarray]]], path: Path) -> None:
+    """
+    Разборы первых предложений проверочных частей с вероятностями модели, по строке на разбор:
+    номера предложения и токена, токен, часть речи, признаки, источник и вероятность. Модель читает
+    из разбора только их; с ними тест сверяет анализатор
+
+    Аргументы:
+        model (Model): Модель
+        parts (list[tuple[Data, dict[str, np.ndarray]]]): Проверочные части и их признаки (`featurize`)
+        path (Path): Файл
+    """
+    model.eval()
+    lines, number = [], 0
+    for data, f in parts:
+        lengths = np.diff(data.offsets)
+        # Одно слово анализатор разбирает без модели
+        chosen = np.flatnonzero(lengths > 1)[:CHECK_SENTENCES]
+        with torch.no_grad():
+            x, tok, _, _ = batch(f, chosen, torch.device("cpu"))
+            probs = torch.softmax(model.cpu()(x), -1).numpy()
+        for b, length in enumerate(lengths[chosen]):
+            for i in range(length):
+                t = tok[b, i]
+                for a, prob in zip(data.analyses[t], probs[b, i], strict=False):
+                    feats = "|".join(f"{name}={value}" for name, value in a.feats.items())
+                    fields = (number, i, data.forms[t], a.pos, feats or "_", a.source)
+                    lines.append("\t".join(map(str, fields)) + f"\t{prob:.6f}")
+            number += 1
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def quantize_model(model: Model) -> None:
     """
     Замена весов модели квантованными, как в файле весов: точность модели из файла и запись
@@ -938,6 +973,12 @@ def main() -> None:
     )
     parser.add_argument(
         "--output", type=Path, default=Path("data/ru-context.bin"), help="файл весов"
+    )
+    parser.add_argument(
+        "--check",
+        type=Path,
+        default=Path("data/ru-context-check.tsv"),
+        help="файл разборов с вероятностями модели для тестов анализатора",
     )
     parser.add_argument("--d", type=int, default=128)
     parser.add_argument("--layers", type=int, default=1)
@@ -1011,6 +1052,7 @@ def main() -> None:
             f"{name} dev (int8): "
             + "  ".join(f"{key} {value:.2f}" for key, value in result.items())
         )
+    write_check(model, list(dev.values()), args.check)
     print(f"{args.output}: {args.output.stat().st_size / 1e6:.2f} МБ")
 
 

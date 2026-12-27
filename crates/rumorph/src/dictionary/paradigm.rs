@@ -102,7 +102,7 @@ impl Model {
 }
 
 /// Источники обучения из записи `sources` файла весов - строка JSON
-#[cfg(any(test, feature = "build"))]
+#[cfg(feature = "build")]
 pub(crate) fn sources(data: &[u8]) -> Result<Option<String>, Error> {
     match read(data)?.map.remove("sources") {
         None => Ok(None),
@@ -233,8 +233,10 @@ impl Paradigms {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::builder::Builder;
+    use crate::dictionary::guess::GuessIndex as Index;
     use crate::dictionary::weights::tests::{entry, matrix, strings};
-    use crate::{Builder, Dictionary, Entry, GuessIndex as Index};
+    use crate::{Dictionary, Entry};
 
     /// Веса маленькой модели (dim = 1): все веса нули, кроме смещений суффиксов формы леммы
     /// `lemma_bias`, поэтому порядок кандидатов задают они

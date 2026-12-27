@@ -428,6 +428,27 @@ def test_analyze_sentence(morph):
     assert restored.analyze_sentence(words) == sentence
 
 
+def test_model_as_trained(morph):
+    # Предложения проверочных частей Taiga и GSD с вероятностями квантованной модели из обучения:
+    # анализатор считает признаки и слои модели так же
+    sentences = {}
+    path = Path(__file__).parents[1] / "data" / "ru-context-check.tsv"
+    for line in path.read_text(encoding="utf-8").splitlines():
+        sentence, token, form, *key, prob = line.split("\t")
+        tokens = sentences.setdefault(sentence, {})
+        tokens.setdefault(token, (form, []))[1].append((key, float(prob)))
+    assert len(sentences) == 20
+    for tokens in sentences.values():
+        analyses = morph.analyze_sentence([form for form, _ in tokens.values()])
+        for (form, expected), found in zip(tokens.values(), analyses, strict=True):
+            given = [([a.pos, tag_text(a) or "_", a.source], a.prob) for a in found]
+            for (key, prob), (wanted, trained) in zip(
+                sorted(given), sorted(expected), strict=True
+            ):
+                assert key == wanted, form
+                assert math.isclose(prob, trained, abs_tol=1e-4), form
+
+
 def test_analyze_sentence_input(morph):
     def first(sentence):
         return [(a[0].lemma, a[0].pos, a[0].feats, a[0].prob) for a in sentence]

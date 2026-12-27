@@ -1,5 +1,5 @@
-"""Проверка установленного пакета перед публикацией: разбор, словоизменение, согласование, pickle,
-проверка словаря и команда rumorph
+"""Проверка установленного пакета перед публикацией: разбор, словоизменение, согласование, незнакомые
+и свои слова, разбор в контексте и документа, pickle, проверка словаря и команда rumorph
 
 Запуск: `python scripts/smoke.py [версия]`; из каталога `scripts` пакет берется установленный,
 а не исходники из репозитория.
@@ -13,6 +13,7 @@ import sysconfig
 import tempfile
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import rumorph
 from rumorph import Analyzer
@@ -30,6 +31,40 @@ assert morph.lemmatize(["Мы", "стали", "друзьями", "в", "ков�
     "ковид",
 ]
 assert pickle.loads(pickle.dumps(analysis)) == analysis
+assert pickle.loads(pickle.dumps(analysis)).inflect(Number="Sing", Gender="Fem") == "стала"
+assert pickle.loads(pickle.dumps(morph)).analyze("стали") == morph.analyze("стали")
+# В словарь вшиты модель класса парадигмы и контекстная модель
+assert morph.dictionary_info["paradigms"]["words"] > 0, morph.dictionary_info
+guess = morph.analyze("вайбкодером")[0]
+assert (guess.lemma, guess.source, guess.inflect(Case="Gen")) == (
+    "вайбкодер",
+    "guess",
+    "вайбкодера",
+)
+own = Analyzer(words={"зумерка": "студентка"}).analyze("зумерок")[0]
+assert pickle.loads(pickle.dumps(own)).inflect(Case="Dat") == "зумеркам"
+for words, pos in [
+    (["Мост", "сделан", "из", "стали"], "NOUN"),
+    (["Мы", "вдруг", "и", "стали"], "VERB"),
+]:
+    assert morph.analyze_sentence(words)[-1][0].pos == pos, words
+
+
+class Document:
+    """Интерфейс anyseg.Document, который нужен annotate: anySeg - не зависимость"""
+
+    sentences = (SimpleNamespace(words=[SimpleNamespace(index=index) for index in range(4)]),)
+
+    def column(self, name):
+        return ["Мост", "сделан", "из", "стали"]
+
+    def set_columns(self, **columns):
+        self.columns = columns
+
+
+document = Document()
+assert morph.annotate(document) is document
+assert document.columns["lemma"] == ["мост", "сделать", "из", "сталь"], document.columns
 assert Analyzer(verify=True).analyze("стол") == morph.analyze("стол")
 # Испорченный корень автомата словоформ (секция 11) роняет обход паникой: verify дает ValueError,
 # только если колесо собрано с panic = "unwind"

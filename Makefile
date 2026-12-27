@@ -64,8 +64,9 @@ format: deps ## Отформатировать код
 	uv run ruff format $(SRC_PATH) $(SCRIPTS_PATH) $(TESTS_PATH)
 	cargo fmt --all
 
-mypy: deps ## Проверить типы с помощью mypy
+mypy: deps ## Проверить типы с помощью mypy и заглушки модуля - с помощью stubtest
 	uv run mypy
+	uv run python -m mypy.stubtest $(PACKAGE)
 
 rust-lint: uv ## Проверить код Rust с помощью rustfmt и clippy
 ifeq ($(MODE), ci)
@@ -74,6 +75,9 @@ else
 	cargo fmt --all
 endif
 	cargo clippy --workspace --all-targets -- -D warnings
+	cargo clippy -p $(PACKAGE) --no-default-features -- -D warnings
+	cargo clippy -p $(PACKAGE) --no-default-features --features cli --all-targets -- -D warnings
+	cargo clippy -p $(PACKAGE) --all-features --all-targets -- -D warnings
 
 test: deps dictionary ## Запустить тесты
 	uv run pytest
