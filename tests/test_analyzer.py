@@ -734,6 +734,7 @@ def test_analysis(morph):
     first, second = morph.analyze("ёж")[:2]
     assert first == morph.analyze("еж")[0]
     assert first != second
+    assert first != "ёж"
     assert hash(first) == hash(morph.analyze("еж")[0])
     assert len(set(morph.analyze("стали"))) == 6
     assert repr(first) == (

@@ -18,7 +18,7 @@ use pyo3::exceptions::{
     PyValueError,
 };
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyFloat, PyFrozenSet, PyInt, PySequence, PyString, PyTuple};
+use pyo3::types::{PyBool, PyDict, PyFloat, PyFrozenSet, PyInt, PySequence, PyString, PyTuple};
 
 /// Сколько слов `analyze_many` и `lemmatize` разбирают за раз без GIL: между кусками
 /// переводятся результаты и проверяется Ctrl+C
@@ -378,13 +378,19 @@ impl Analysis {
     }
 
     /// Разборы равны при равных словоформе, лемме, части речи, признаках, пометах и источнике:
-    /// вероятность зависит от остальных разборов словоформы, поэтому разбор равен своей форме
-    fn __eq__(&self, other: &Bound<'_, Self>) -> bool {
+    /// вероятность зависит от остальных разборов словоформы, поэтому разбор равен своей форме.
+    /// Тип проверяется здесь: PyO3 создает на него ошибку, и первая из них занимает ячейку (см. [`once`])
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> Py<PyAny> {
+        let py = other.py();
+        let Ok(other) = other.cast::<Self>() else {
+            return py.NotImplemented();
+        };
         let other = other.get();
-        self.inner.word == other.inner.word
+        let equal = self.inner.word == other.inner.word
             && self.inner.lemma == other.inner.lemma
             && self.inner.source == other.inner.source
-            && matches!((self.tag(), other.tag()), (Ok(own), Ok(other)) if own.text == other.text)
+            && matches!((self.tag(), other.tag()), (Ok(own), Ok(other)) if own.text == other.text);
+        PyBool::new(py, equal).to_owned().into_any().unbind()
     }
 
     fn __hash__(&self) -> PyResult<u64> {
