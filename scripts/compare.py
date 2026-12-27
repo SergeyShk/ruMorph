@@ -1002,12 +1002,14 @@ def main() -> None:
         # Версии Python и пакетов окружения - для описания замера
         packages = ["rumorph", "pymorphy3", "pymorphy3-dicts-ru", "pymystem3", "spacy"]
         packages += ["ru-core-news-sm", "stanza", "torch", "slovnet", "navec"]
-        environment = {"python": sys.version.split()[0]}
+        used = data / "environment.json"
+        environment = json.loads(used.read_text(encoding="utf-8")) if used.exists() else {}
+        environment["python"] = sys.version.split()[0]
         for package in packages:
             # В lock-файле нет ruMorph: при прогоне других систем он может быть не установлен
             with contextlib.suppress(metadata.PackageNotFoundError):
                 environment[package] = metadata.version(package)
-        (data / "environment.json").write_text(json.dumps(environment, indent=2), encoding="utf-8")
+        used.write_text(json.dumps(environment, indent=2), encoding="utf-8")
         saved.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
     free = [name for name in CONTEXT_FREE if name in results]
     contextual = [name for name in CONTEXTUAL if name in results]

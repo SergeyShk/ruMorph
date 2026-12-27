@@ -2132,7 +2132,7 @@ fn type_name(value: &Bound<'_, PyAny>) -> String {
 /// Количество для `agree`: целое - всё, у чего есть `__index__` (int, bool, numpy.int64),
 /// и `Decimal` или `Fraction` без дробной части, дробное (`None`) - остальные float, Decimal
 /// и Fraction. Согласование зависит от двух последних цифр и от того, меньше ли количество 5,
-/// поэтому числа больше u64 сводятся к 100-199
+/// поэтому числа больше i64 сводятся к 100-199
 fn count(number: &Bound<'_, PyAny>) -> PyResult<Option<u64>> {
     static INDEX: OnceBox<Py<PyAny>> = OnceBox::new();
     let py = number.py();
@@ -2151,11 +2151,9 @@ fn count(number: &Bound<'_, PyAny>) -> PyResult<Option<u64>> {
             Err(err) => return Err(err),
         }
     };
-    Ok(Some(match integer.extract::<i128>() {
-        Ok(value) => {
-            let count = value.unsigned_abs();
-            u64::try_from(count).unwrap_or(100 + (count % 100) as u64)
-        }
+    // Не i128: у него в сборках без GIL своя ячейка PyO3 (см. `once`)
+    Ok(Some(match integer.extract::<i64>() {
+        Ok(value) => value.unsigned_abs(),
         Err(err) if err.is_instance_of::<PyOverflowError>(py) => {
             100 + integer.abs()?.rem(100)?.extract::<u64>()?
         }
