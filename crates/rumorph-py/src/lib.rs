@@ -3,6 +3,7 @@
 use std::cell::{RefCell, UnsafeCell};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
+use std::ffi::OsString;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -16,7 +17,6 @@ use pyo3::exceptions::{
     PyAttributeError, PyFileNotFoundError, PyLookupError, PyOSError, PyOverflowError, PyTypeError,
     PyValueError,
 };
-use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyFloat, PyFrozenSet, PyInt, PySequence, PyString, PyTuple};
 
@@ -411,9 +411,9 @@ impl Analysis {
         let restore = py.import("rumorph._rumorph")?.getattr("_analysis")?;
         let tag = self.tag()?;
         let source = match self.inner.source {
-            rumorph::Source::Rule => intern!(py, "rule"),
-            rumorph::Source::Guess => intern!(py, "guess"),
-            _ => intern!(py, "dictionary"),
+            rumorph::Source::Rule => PyString::intern(py, "rule"),
+            rumorph::Source::Guess => PyString::intern(py, "guess"),
+            _ => PyString::intern(py, "dictionary"),
         };
         let state = (
             self.inner.word.clone(),
@@ -1152,17 +1152,18 @@ impl Analyzer {
     fn __reduce__<'py>(
         &self,
         py: Python<'py>,
-    ) -> Reduced<'py, (Option<PathBuf>, Option<Py<PyString>>, bool)> {
+    ) -> Reduced<'py, (Option<OsString>, Option<Py<PyString>>, bool)> {
         let restore = py.import("rumorph._rumorph")?.getattr("_analyzer")?;
         let words = self.words.object.as_ref().map(|words| words.clone_ref(py));
-        let path = self.explicit.then(|| self.path.clone());
+        let path = self.explicit.then(|| self.path.clone().into_os_string());
         Ok((restore, (path, words, self.verify)))
     }
 
     /// Путь к файлу словаря
     #[getter]
-    fn path(&self) -> PathBuf {
-        self.path.clone()
+    fn path<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        py.import("pathlib")?
+            .call_method1("Path", (self.path.as_os_str(),))
     }
 
     /// Разборы словоформы
@@ -1363,9 +1364,9 @@ impl Analyzer {
         context: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let context = flag("context", context, true)?;
-        let column = document_attribute(document, intern!(py, "column"))?;
-        let sentences = document_attribute(document, intern!(py, "sentences"))?;
-        let set_columns = document_attribute(document, intern!(py, "set_columns"))?;
+        let column = document_attribute(document, &PyString::intern(py, "column"))?;
+        let sentences = document_attribute(document, &PyString::intern(py, "sentences"))?;
+        let set_columns = document_attribute(document, &PyString::intern(py, "set_columns"))?;
         let dictionary = &self.shared.dictionary;
         // Модель проверяется до разбора, и у пустого документа тоже
         if context {
@@ -1381,7 +1382,7 @@ impl Analyzer {
         for sentence in sentences.try_iter()? {
             let words = attribute(
                 &sentence?,
-                intern!(py, "words"),
+                &PyString::intern(py, "words"),
                 "Предложение документа должно быть объектом с words",
             )?;
             let words = words
@@ -1393,7 +1394,7 @@ impl Analyzer {
                     let word = word?;
                     let index = attribute(
                         &word,
-                        intern!(py, "index"),
+                        &PyString::intern(py, "index"),
                         "Слово документа должно быть объектом с номером index",
                     )?;
                     // У строки и списка index - метод: тип слова в ошибке показывает, что не так
@@ -1538,8 +1539,8 @@ impl Analyzer {
         let dictionary = &self.shared.dictionary;
         // Описание - JSON сборщика: у другого словаря его может не быть
         let meta = py
-            .import(intern!(py, "json"))?
-            .call_method1(intern!(py, "loads"), (dictionary.meta(),));
+            .import(PyString::intern(py, "json"))?
+            .call_method1(PyString::intern(py, "loads"), (dictionary.meta(),));
         let info = match meta.map(|meta| meta.cast_into::<PyDict>()) {
             Ok(Ok(meta)) => meta,
             _ => PyDict::new(py),
@@ -1832,6 +1833,7 @@ impl Analyzer {
 /// Значение ячейки, созданное при первом обращении. Ячейка - указатель без состояния «занято»,
 /// и поток, в отличие от `OnceLock` и `PyOnceLock`, не ждет ни Python, ни другой поток: fork,
 /// заставший такое ожидание, оставил бы ячейку занятой навсегда, и дочерний процесс завис бы на ней.
+/// Такие ячейки есть и внутри PyO3 - в `intern!` и в пути, переданном Python: их здесь нет.
 /// Если два потока создали значение одновременно, лишнее освобождается здесь, в потоке Python
 fn once<T>(cell: &OnceBox<T>, init: impl FnOnce() -> PyResult<T>) -> PyResult<&T> {
     cell.get_or_try_init(|| init().map(Box::new))
@@ -2005,7 +2007,7 @@ fn own_words(words: &Bound<'_, PyAny>) -> PyResult<Vec<OwnWord>> {
         return Err(not_mapping());
     }
     // Ошибка внутри items() своего Mapping - его собственная, а не «не словарь»
-    let items = match words.getattr(intern!(py, "items")) {
+    let items = match words.getattr(PyString::intern(py, "items")) {
         Ok(items) => items.call0()?,
         Err(err) if err.is_instance_of::<PyAttributeError>(py) => return Err(not_mapping()),
         Err(err) => return Err(err),
@@ -2255,6 +2257,9 @@ fn _rumorph(m: &Bound<'_, PyModule>) -> PyResult<()> {
         handlers.set_item("after_in_child", wrap_pyfunction!(_after_fork_in_child, m)?)?;
         os.call_method("register_at_fork", (), Some(&handlers))?;
     }
+    // Функцию длины итератора PyO3 хранит в ячейке, на которой после fork завис бы дочерний процесс
+    // (`once`): она заполняется при импорте, а не при первом разборе
+    PyTuple::empty(m.py()).try_iter()?.size_hint();
     m.add("__version__", package_version())?;
     m.add(
         "__all__",
