@@ -1,5 +1,7 @@
 //! Разбор документа сегментатора anySeg
 
+use std::borrow::Cow;
+
 use anyseg::{Column, Document};
 
 use crate::{Dictionary, Error};
@@ -43,9 +45,9 @@ impl Dictionary {
                 .map(|word| document.form(word))
                 .collect();
             for (lemma, pos, features) in self.sentence_fields(&words, context)? {
-                lemmas.push(Some(lemma));
-                parts.push(Some(pos.to_owned()));
-                feats.push(features);
+                lemmas.push(Some(Cow::Owned(lemma)));
+                parts.push(Some(Cow::Borrowed(pos)));
+                feats.push(features.map(Cow::Owned));
             }
         }
         let columns = vec![

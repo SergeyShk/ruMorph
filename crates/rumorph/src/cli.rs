@@ -772,9 +772,9 @@ impl Writer<'_> {
                 continue;
             }
             for (lemma, pos, features) in self.fields(&forms) {
-                lemmas.push(Some(lemma));
-                parts.push(Some(pos.to_owned()));
-                feats.push(features);
+                lemmas.push(Some(Cow::Owned(lemma)));
+                parts.push(Some(Cow::Borrowed(pos)));
+                feats.push(features.map(Cow::Owned));
             }
         }
         let columns = vec![
