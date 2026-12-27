@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "anyseg"
-version = "0.5.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d6596ede2410974d99f1b24c57cf0e6647bedd16bd9504443d92f9c739877703"
+checksum = "1015903cd466339f77732fb9fae461155f5f80f5be4cb149213f85d10648f48a"
 dependencies = [
  "unicode-normalization",
 ]
@@ -169,7 +169,6 @@ dependencies = [
  "memmap2",
  "once_cell",
  "rumorph-dict-ru",
- "unicode-normalization",
 ]
 
 [[package]]

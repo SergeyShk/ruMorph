@@ -8,8 +8,7 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 
-use anyseg::{Column, ConlluError, ConlluWriter, Document, Segmenter, read_conllu};
-use unicode_normalization::{UnicodeNormalization, is_nfc};
+use anyseg::{Column, ConlluError, ConlluWriter, Document, Segmenter, Span, read_conllu};
 
 use crate::{Analysis, Dictionary, Sample};
 
@@ -290,7 +289,6 @@ fn execute(
         output,
         interactive: interactive && output_path.is_none(),
         pending: false,
-        sentence: 0,
         conllu: ConlluWriter::new(),
         context,
         segmenter: Segmenter::new("ru").expect("русский язык есть в anyseg с feature ru"),
@@ -488,14 +486,6 @@ enum Failure {
     Write(io::Error),
 }
 
-/// Токен предложения: словоформа и текст до следующего токена абзаца (`None` - абзац на нем
-/// кончается или текста нет)
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Token<'a> {
-    word: &'a str,
-    after: Option<&'a str>,
-}
-
 /// Предложение из токенов или строки предложения CoNLL-U и номер первой из них
 #[derive(Default)]
 struct Block {
@@ -512,10 +502,8 @@ struct Writer<'a> {
     interactive: bool,
     /// Есть ли вывод после последнего сброса
     pending: bool,
-    /// Номер последнего предложения: `# sent_id` CoNLL-U предложений из токенов
-    sentence: usize,
-    /// Запись CoNLL-U текста, как в anySeg: `# newdoc` у файла, `# newpar` у абзаца, номера
-    /// предложений подряд по всем файлам
+    /// Запись CoNLL-U текста и токенов, как в anySeg: `# newdoc` у файла, `# newpar` у абзаца,
+    /// номера предложений подряд по всем файлам
     conllu: ConlluWriter,
     /// Разборы с контекстной моделью
     context: bool,
@@ -569,7 +557,7 @@ impl Writer<'_> {
         self.text.clear();
         self.carry.clear();
         (self.ready, self.continued) = (0, false);
-        if input == Input::Text {
+        if input != Input::Conllu {
             self.conllu.start_document();
         }
         let mut end = false;
@@ -619,7 +607,8 @@ impl Writer<'_> {
                 }
                 Input::Tokens => {
                     // Токен - до табуляции: так читается и таблица с токеном в первом столбце
-                    let token = text.split('\t').next().unwrap_or_default().trim();
+                    let token = text.split('\t').next().unwrap_or_default();
+                    let token = token.trim_matches(separator);
                     if !token.is_empty() {
                         block.words.push(token.to_owned());
                     }
@@ -733,11 +722,11 @@ impl Writer<'_> {
                 }
                 self.paragraphs += 1;
             }
-            let end = document.sentence(sentences.end - 1).tokens.end;
+            let (text, spans) = (document.text(), document.tokens());
             for sentence in sentences.start..sentences.end.min(count) {
-                let span = document.sentence(sentence).span;
-                let tokens = sentence_tokens(document, sentence, end);
-                self.write_tokens(Some(span.slice(document.text())), tokens.into_iter())?;
+                let sentence = document.sentence(sentence);
+                let tokens = sentence.tokens.map(|token| spans[token].slice(text));
+                self.write_tokens(Some(sentence.span.slice(text)), tokens)?;
             }
         }
         Ok(())
@@ -749,6 +738,23 @@ impl Writer<'_> {
         if count == 0 {
             return Ok(());
         }
+        self.fill(document, count)?;
+        if std::mem::take(&mut self.continued) {
+            self.conllu.continue_paragraph();
+        }
+        let mut out = String::new();
+        for sentence in 0..count {
+            out.clear();
+            self.conllu
+                .write(document, sentence..sentence + 1, &mut out);
+            self.output.write_all(out.as_bytes())?;
+            self.end_sentence()?;
+        }
+        Ok(())
+    }
+
+    /// Столбцы LEMMA, UPOS и FEATS слов первых `count` предложений документа
+    fn fill(&self, document: &mut Document, count: usize) -> io::Result<()> {
         let words = document.word_count();
         let (mut lemmas, mut parts, mut feats) = (
             Vec::with_capacity(words),
@@ -778,19 +784,7 @@ impl Writer<'_> {
         ];
         document
             .set_columns(columns, None)
-            .map_err(io::Error::other)?;
-        if std::mem::take(&mut self.continued) {
-            self.conllu.continue_paragraph();
-        }
-        let mut out = String::new();
-        for sentence in 0..count {
-            out.clear();
-            self.conllu
-                .write(document, sentence..sentence + 1, &mut out);
-            self.output.write_all(out.as_bytes())?;
-            self.end_sentence()?;
-        }
-        Ok(())
+            .map_err(io::Error::other)
     }
 
     /// Поля CoNLL-U слов предложения (`Dictionary::sentence_fields`): с контекстной моделью,
@@ -919,8 +913,7 @@ impl Writer<'_> {
             if block.words.is_empty() {
                 return Ok(());
             }
-            let tokens = block.words.iter().map(|word| Token { word, after: None });
-            return self.write_tokens(None, tokens).map_err(Failure::Write);
+            return self.write_words(&block.words).map_err(Failure::Write);
         }
         if block.lines.is_empty() {
             return Ok(());
@@ -942,23 +935,8 @@ impl Writer<'_> {
         };
         for document in &mut documents {
             if self.format == Format::Conllu {
-                let words: Vec<&str> = (0..document.word_count())
-                    .map(|word| document.form(word))
-                    .collect();
-                let fields = self.fields(&words);
-                let (mut lemmas, mut parts, mut feats) = (Vec::new(), Vec::new(), Vec::new());
-                for (lemma, pos, features) in fields {
-                    lemmas.push(Some(lemma));
-                    parts.push(Some(pos.to_owned()));
-                    feats.push(features);
-                }
-                let columns = vec![
-                    (Column::Lemma, lemmas),
-                    (Column::Upos, parts),
-                    (Column::Feats, feats),
-                ];
-                (document.set_columns(columns, None))
-                    .map_err(|err| Failure::Write(io::Error::other(err)))?;
+                let count = document.sentence_count();
+                self.fill(document, count).map_err(Failure::Write)?;
                 self.output
                     .write_all(document.to_conllu().as_bytes())
                     .map_err(Failure::Write)?;
@@ -968,13 +946,35 @@ impl Writer<'_> {
             let text = comment_text(&block.lines);
             for sentence in 0..document.sentence_count() {
                 let words = document.sentence(sentence).words;
-                let tokens = words.map(|word| Token {
-                    word: document.form(word),
-                    after: None,
-                });
-                (self.write_tokens(text, tokens)).map_err(Failure::Write)?;
+                (self.write_tokens(text, words.map(|word| document.form(word))))
+                    .map_err(Failure::Write)?;
             }
         }
+        Ok(())
+    }
+
+    /// Предложение из токенов: в формате conllu - документ anySeg с токенами через пробел,
+    /// предложения входа - один абзац
+    fn write_words(&mut self, words: &[String]) -> io::Result<()> {
+        if self.format != Format::Conllu {
+            return self.write_tokens(None, words.iter().map(String::as_str));
+        }
+        let (mut text, mut spans) = (String::new(), Vec::with_capacity(words.len()));
+        for word in words {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            let start = text.len();
+            text.push_str(&one_line(word));
+            spans.push(Span {
+                start,
+                end: text.len(),
+            });
+        }
+        let mut document =
+            Document::from_tokens(text, spans, Some(&[0])).map_err(io::Error::other)?;
+        self.write_conllu(&mut document, 1)?;
+        self.continued = true;
         Ok(())
     }
 
@@ -993,8 +993,7 @@ impl Writer<'_> {
             let (id, form) = (fields.next()?, fields.next()?);
             (fields.count() == 8 && id.parse::<usize>().is_ok()).then_some(form)
         });
-        let tokens = words.map(|word| Token { word, after: None });
-        self.write_tokens(comment_text(&block.lines), tokens)
+        self.write_tokens(comment_text(&block.lines), words)
     }
 
     /// Разборы слов предложения: с контекстной моделью или каждого слова отдельно
@@ -1015,36 +1014,21 @@ impl Writer<'_> {
     fn write_tokens<'t>(
         &mut self,
         text: Option<&str>,
-        tokens: impl Iterator<Item = Token<'t>>,
+        mut tokens: impl Iterator<Item = &'t str>,
     ) -> io::Result<()> {
-        let collected: Vec<Token>;
-        let mut tokens: Box<dyn Iterator<Item = Token<'t>> + '_> = match self.format {
-            Format::Conllu => {
-                // Текст - из токенов и SpaceAfter: так он совпадает с ними, как требует CoNLL-U,
-                // и не несет переводов строки, пробелов по краям и невидимых разделителей
-                collected = tokens.collect();
-                self.sentence += 1;
-                writeln!(self.output, "# sent_id = {}", self.sentence)?;
-                writeln!(self.output, "# text = {}", sentence_text(&collected))?;
-                Box::new(collected.iter().copied())
+        if self.format == Format::Jsonl {
+            let mut piece = String::from("{");
+            if let Some(text) = text {
+                piece.push_str("\"text\": ");
+                json_string(&mut piece, text);
+                piece.push_str(", ");
             }
-            Format::Jsonl => {
-                let mut piece = String::from("{");
-                if let Some(text) = text {
-                    piece.push_str("\"text\": ");
-                    json_string(&mut piece, text);
-                    piece.push_str(", ");
-                }
-                piece.push_str("\"tokens\": [");
-                self.output.write_all(piece.as_bytes())?;
-                Box::new(tokens)
-            }
-            _ => Box::new(tokens),
-        };
+            piece.push_str("\"tokens\": [");
+            self.output.write_all(piece.as_bytes())?;
+        }
         let (mut chunk, mut piece, mut index) = (Vec::new(), String::new(), 0);
         while next_chunk(&mut tokens, &mut chunk) {
-            let words: Vec<&str> = chunk.iter().map(|token| token.word).collect();
-            for (token, analyses) in chunk.iter().zip(self.analyze(&words)) {
+            for (token, analyses) in chunk.iter().zip(self.analyze(&chunk)) {
                 self.write_token(index, token, &analyses, &mut piece)?;
                 index += 1;
             }
@@ -1061,43 +1045,28 @@ impl Writer<'_> {
     fn write_token(
         &mut self,
         index: usize,
-        token: &Token,
+        token: &str,
         analyses: &[Analysis],
         piece: &mut String,
     ) -> io::Result<()> {
         match self.format {
             Format::Lemmas => {
                 let separator = if index > 0 { " " } else { "" };
-                write!(self.output, "{separator}{}", lemma(analyses, token.word))
+                write!(self.output, "{separator}{}", lemma(analyses, token))
             }
             Format::Tsv => {
                 let (pos, feats, prob) = first(self.dictionary, analyses);
-                let lemma = lemma(analyses, token.word);
-                writeln!(
-                    self.output,
-                    "{}\t{lemma}\t{pos}\t{feats}\t{prob}",
-                    token.word
-                )
+                let lemma = lemma(analyses, token);
+                writeln!(self.output, "{token}\t{lemma}\t{pos}\t{feats}\t{prob}")
             }
-            Format::Conllu => {
-                let (pos, feats, _) = first(self.dictionary, analyses);
-                writeln!(
-                    self.output,
-                    "{}\t{}\t{}\t{pos}\t_\t{feats}\t_\t_\t_\t{}",
-                    index + 1,
-                    nfc(&clean(token.word)),
-                    nfc(&lemma(analyses, token.word)),
-                    misc(token.after)
-                )
-            }
-            Format::Text => Ok(()),
+            Format::Conllu | Format::Text => Ok(()),
             Format::Jsonl => {
                 piece.clear();
                 if index > 0 {
                     piece.push_str(", ");
                 }
                 piece.push_str("{\"word\": ");
-                json_string(piece, token.word);
+                json_string(piece, token);
                 piece.push_str(", \"analyses\": [");
                 for (number, analysis) in analyses.iter().enumerate() {
                     if number > 0 {
@@ -1130,7 +1099,9 @@ impl Writer<'_> {
 
     fn json_analysis(&self, out: &mut String, analysis: &Analysis) {
         let tag = self.dictionary.ud_tag(analysis.ud);
-        out.push_str("{\"lemma\": ");
+        out.push_str("{\"word\": ");
+        json_string(out, &analysis.word);
+        out.push_str(", \"lemma\": ");
         json_string(out, &analysis.lemma);
         out.push_str(", \"pos\": ");
         json_string(out, tag.map_or("X", |tag| tag.pos()));
@@ -1188,24 +1159,10 @@ fn foreign_encoding(head: &[u8]) -> Option<usize> {
 }
 
 /// Следующий кусок токенов в `chunk`: не больше `MAX_CHUNK`; `false` - токены кончились
-fn next_chunk<'t>(tokens: &mut dyn Iterator<Item = Token<'t>>, chunk: &mut Vec<Token<'t>>) -> bool {
+fn next_chunk<'t>(tokens: &mut dyn Iterator<Item = &'t str>, chunk: &mut Vec<&'t str>) -> bool {
     chunk.clear();
     chunk.extend(tokens.take(MAX_CHUNK));
     !chunk.is_empty()
-}
-
-/// Токены предложения документа с текстом до следующего токена абзаца, который кончается перед
-/// токеном `end`
-fn sentence_tokens(document: &Document, sentence: usize, end: usize) -> Vec<Token<'_>> {
-    let (text, spans) = (document.text(), document.tokens());
-    document
-        .sentence(sentence)
-        .tokens
-        .map(|token| Token {
-            word: spans[token].slice(text),
-            after: (token + 1 < end).then(|| &text[spans[token].end..spans[token + 1].start]),
-        })
-        .collect()
 }
 
 /// Строка из пробелов, переводов строки и невидимых разделителей: такая строка разделяет
@@ -1213,6 +1170,11 @@ fn sentence_tokens(document: &Document, sentence: usize, end: usize) -> Vec<Toke
 fn blank(line: &str) -> bool {
     line.chars()
         .all(|c| c.is_whitespace() || matches!(c, '\u{200b}' | '\u{2060}' | '\u{feff}'))
+}
+
+/// Разделитель anySeg: с ним по краям токен документу не подходит
+fn separator(c: char) -> bool {
+    c.is_whitespace() || c == '\u{200d}' || crate::dictionary::hidden(c, false)
 }
 
 /// Токен с «ё» на местах, где ее пишет слово разбора: регистр токена и невидимые символы,
@@ -1254,63 +1216,6 @@ fn yo_spelling(analyses: &[Analysis], context: bool) -> Option<&str> {
         .then_some(first.word.as_str())
 }
 
-/// Текст предложения из токенов, как в CoNLL-U anySeg: промежутки в одну строку и без невидимых
-/// разделителей, у токенов без текста - пробел
-fn sentence_text(tokens: &[Token]) -> String {
-    let mut text = String::new();
-    for (index, token) in tokens.iter().enumerate() {
-        match index
-            .checked_sub(1)
-            .and_then(|previous| tokens[previous].after)
-        {
-            _ if index == 0 => {}
-            None | Some(" ") => text.push(' '),
-            Some(gap) => text.push_str(&one_line(&spaces(gap))),
-        }
-        text.push_str(&nfc(&clean(token.word)));
-    }
-    text
-}
-
-/// MISC токена, как в CoNLL-U anySeg: `SpaceAfter=No`, если до следующего токена абзаца нет
-/// пробела, и `SpacesAfter`, если там не один пробел
-fn misc(after: Option<&str>) -> Cow<'static, str> {
-    let Some(gap) = after.filter(|&gap| gap != " ") else {
-        return Cow::Borrowed("_");
-    };
-    match spaces(gap).as_str() {
-        "" => Cow::Borrowed("SpaceAfter=No"),
-        " " => Cow::Borrowed("_"),
-        spaces => {
-            let mut escaped = String::from("SpacesAfter=");
-            for character in spaces.chars() {
-                match character {
-                    ' ' => escaped.push_str("\\s"),
-                    '\t' => escaped.push_str("\\t"),
-                    '\r' => escaped.push_str("\\r"),
-                    '\n' => escaped.push_str("\\n"),
-                    _ => escaped.push(character),
-                }
-            }
-            Cow::Owned(escaped)
-        }
-    }
-}
-
-/// Промежуток между токенами, как его хранит CoNLL-U: табуляция, CR и LF как есть, другие
-/// переводы строки - LF, другие пробелы - пробел, невидимые разделители убираются
-fn spaces(gap: &str) -> String {
-    gap.chars()
-        .filter_map(|character| match character {
-            '\u{200b}' | '\u{2060}' | '\u{feff}' | '\u{ad}' | '\u{200c}' | '\u{200d}' => None,
-            '\t' | '\r' | '\n' => Some(character),
-            '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}' => Some('\n'),
-            _ if character.is_control() => None,
-            _ => Some(' '),
-        })
-        .collect()
-}
-
 /// Текст в одну строку: переводы строки (CRLF - один) - пробелы
 fn one_line(text: &str) -> String {
     text.replace("\r\n", " ").replace(
@@ -1319,26 +1224,6 @@ fn one_line(text: &str) -> String {
         ],
         " ",
     )
-}
-
-/// Токен в строке CoNLL-U: переводы строки и табуляции - пробелы
-fn clean(word: &str) -> Cow<'_, str> {
-    if word.contains([
-        '\t', '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
-    ]) {
-        Cow::Owned(one_line(word).replace('\t', " "))
-    } else {
-        Cow::Borrowed(word)
-    }
-}
-
-/// Текст в Unicode NFC, как требует CoNLL-U
-fn nfc(text: &str) -> Cow<'_, str> {
-    if text.is_ascii() || is_nfc(text) {
-        Cow::Borrowed(text)
-    } else {
-        Cow::Owned(text.nfc().collect())
-    }
 }
 
 /// Часть речи, признаки CoNLL-U и вероятность первого разбора
@@ -1524,12 +1409,24 @@ mod tests {
             conllu.contains("4\t.\t.\tPUNCT\t_\t_\t_\t_\t_\t_\n\n# sent_id = 2"),
             "{conllu}"
         );
-        // У токенов без текста - ни комментариев абзацев, ни SpaceAfter
-        let (_, tokens, _) = dict.run(&["-f", "conllu", "-i", "tokens"], "Мама\nраму\n".as_bytes());
-        assert!(
-            tokens.starts_with("# sent_id = 1\n# text = Мама раму\n"),
-            "{tokens}"
+        // Предложения из токенов - один абзац файла, токены - через пробел
+        let input = "Мама\u{200b}\nраму\n\nЕ\u{308}ж\n\u{200b}\n";
+        let (_, tokens, _) = dict.run(&["-f", "conllu", "-i", "tokens"], input.as_bytes());
+        let comments: Vec<&str> = (tokens.lines())
+            .filter(|line| line.starts_with('#'))
+            .collect();
+        assert_eq!(
+            comments,
+            [
+                "# newdoc",
+                "# newpar",
+                "# sent_id = 1",
+                "# text = Мама раму",
+                "# sent_id = 2",
+                "# text = Ёж"
+            ]
         );
+        assert!(!tokens.contains("Space"), "{tokens}");
         // Проверка кодировки начала файла делит строки и по CR: неверный байт - во второй строке
         let (code, out, error) = dict.run(&[], b"\xd0\x9c\xd0\xb0\xd0\xbc\xd0\xb0.\r\xff\r");
         assert_eq!((code, out.as_str()), (1, "мама .\n\u{fffd}\n"));
@@ -1834,13 +1731,13 @@ mod tests {
             "{conllu}"
         );
         let (_, jsonl, _) = dict.run(&["-f", "jsonl"], "\"Раму\"".as_bytes());
-        let punct = "{\"word\": \"\\\"\", \"analyses\": [{\"lemma\": \"\\\"\", \"pos\": \"PUNCT\", \
+        let punct = "{\"word\": \"\\\"\", \"analyses\": [{\"word\": \"\\\"\", \"lemma\": \"\\\"\", \"pos\": \"PUNCT\", \
                      \"feats\": {}, \"labels\": [], \"prob\": 1, \"source\": \"rule\"}]}";
         assert_eq!(
             jsonl,
             format!(
                 "{{\"text\": \"\\\"Раму\\\"\", \"tokens\": [{punct}, \
-                 {{\"word\": \"Раму\", \"analyses\": [{{\"lemma\": \"рама\", \"pos\": \"NOUN\", \
+                 {{\"word\": \"Раму\", \"analyses\": [{{\"word\": \"раму\", \"lemma\": \"рама\", \"pos\": \"NOUN\", \
                  \"feats\": {{\"Case\": \"Acc\", \"Gender\": \"Fem\", \"Number\": \"Sing\"}}, \
                  \"labels\": [], \"prob\": 1, \"source\": \"dictionary\"}}]}}, {punct}]}}\n"
             )
@@ -1854,7 +1751,7 @@ mod tests {
         assert_eq!(lemmas, "мама мыть\nрама\n");
         let (_, conllu, _) = dict.run(&["-i", "tokens", "-f", "conllu"], "Мама\nмыла\n".as_bytes());
         assert!(
-            conllu.starts_with("# sent_id = 1\n# text = Мама мыла\n1\tМама"),
+            conllu.starts_with("# newdoc\n# newpar\n# sent_id = 1\n# text = Мама мыла\n1\tМама"),
             "{conllu}"
         );
         // Пробелы по краям и все после табуляции - не токен

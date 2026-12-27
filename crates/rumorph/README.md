@@ -70,7 +70,8 @@ echo "Мы стали друзьями в ковиде." | rumorph -f conllu
 
 - `bundled` (по умолчанию) - словарь из крейта `rumorph-dict-ru`: `Dictionary::bundled`.
 - `anyseg` - разбор документа сегментатора [anySeg](https://crates.io/crates/anyseg): `Dictionary::annotate`
-  записывает в столбцы LEMMA, UPOS и FEATS документа леммы, части речи и признаки UD, найденные ruMorph;
+  записывает в столбцы LEMMA, UPOS и FEATS документа леммы, части речи и признаки UD, найденные ruMorph,
+  а `Dictionary::annotate_without_context` - без контекстной модели;
   крейт anySeg - `rumorph::anyseg`.
 - `build` - сборка своих словарей: `Builder`.
 - `cli` - команда `rumorph`, текст на токены и предложения в ней делит anySeg.

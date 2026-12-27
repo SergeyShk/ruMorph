@@ -57,6 +57,15 @@ impl Dictionary {
             .set_columns(columns, None)
             .map_err(|err| Error::Document(err.to_string()))
     }
+
+    /// То же, что [`Dictionary::annotate`] без контекста
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Document`], если документ не принял столбцы
+    pub fn annotate_without_context(&self, document: &mut Document) -> Result<(), Error> {
+        self.annotate(document, false)
+    }
 }
 
 #[cfg(test)]
@@ -76,7 +85,9 @@ mod tests {
         }
         // Без контекста модель не нужна: разбор - первый разбор `analyze`
         let mut document = segmenter.segment("Все стали.");
-        dictionary().annotate(&mut document, false).unwrap();
+        dictionary()
+            .annotate_without_context(&mut document)
+            .unwrap();
         let first = &dictionary().analyze("стали")[0];
         assert_eq!(
             document.column(anyseg::Column::Lemma, 1),

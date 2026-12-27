@@ -511,7 +511,7 @@ impl Dictionary {
                 return Err(Error::Format(format!("автомат {name} поврежден")));
             }
         }
-        if !self.layout.context.is_empty() {
+        if self.has_context() {
             self.context()?;
         }
         self.paradigm_model()?;
@@ -554,8 +554,28 @@ impl Dictionary {
     }
 
     /// Число словоформ в словаре
+    pub fn len(&self) -> usize {
+        self.word_count
+    }
+
+    /// Нет ли в словаре словоформ
+    pub fn is_empty(&self) -> bool {
+        self.word_count == 0
+    }
+
+    /// Число словоформ в словаре - то же, что [`Dictionary::len`]
     pub fn word_count(&self) -> usize {
         self.word_count
+    }
+
+    /// Есть ли в словаре контекстная модель для [`Dictionary::analyze_sentence`]
+    pub fn has_context(&self) -> bool {
+        !self.layout.context.is_empty()
+    }
+
+    /// Есть ли в словаре модель класса парадигмы для незнакомых слов
+    pub fn has_paradigm_model(&self) -> bool {
+        !self.layout.paradigm_model.is_empty()
     }
 
     /// Разборы слов предложения по убыванию вероятности в контексте: те же разборы, что
@@ -782,7 +802,7 @@ impl Dictionary {
     /// Модель класса парадигмы словаря: читается один раз на словарь и его копии; `None` - модели
     /// нет (словарь без нее или формата до 9)
     fn paradigm_model(&self) -> Result<Option<&paradigm::Paradigms>, Error> {
-        if self.layout.paradigm_model.is_empty() {
+        if !self.has_paradigm_model() {
             return Ok(None);
         }
         let model = self.paradigms.get_or_build(|| {
@@ -3580,7 +3600,8 @@ pub(super) mod tests {
     fn metadata() {
         let dict = dictionary();
         assert_eq!(dict.meta(), "тест");
-        assert_eq!(dict.word_count(), 6);
+        assert_eq!((dict.len(), dict.word_count()), (6, 6));
+        assert!(!dict.is_empty() && !dict.has_context() && !dict.has_paradigm_model());
         assert_eq!(dict.tag(5), Some(TAGS[5]));
         assert_eq!(dict.tags().len(), TAGS.len());
         assert_eq!(dict.ud_tag(5).unwrap().feats_string(), "Tag=5");

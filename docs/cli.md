@@ -56,7 +56,7 @@ printf '1\tМы\t_\t_\t_\t_\t2\tnsubj\t_\t_\n2\tстали\t_\t_\t_\t_\t0\troot\
 
 ### conllu
 
-CoNLL-U, как его пишет anySeg: номер, токен, лемма, часть речи и признаки, комментарии `sent_id` и `text`. У входа `text` файл начинает комментарий `newdoc`, а абзац - `newpar`; в MISC - `SpaceAfter=No` у токена, за которым в абзаце нет пробела, `SpacesAfter`, если там не один пробел (`SpacesAfter=\n` - перевод строки), и `SpacesBefore` у первого токена абзаца с отступом. Комментарий `text` собирается из токенов и промежутков между ними в одну строку, без невидимых символов, у входа `tokens` - из токенов через пробел. Токены, леммы и текст - в Unicode NFC, как требует CoNLL-U.
+CoNLL-U, как его пишет anySeg: номер, токен, лемма, часть речи и признаки, комментарии `sent_id` и `text`. Файл начинает комментарий `newdoc`, а абзац - `newpar` (предложения входа `tokens` - один абзац); в MISC - `SpaceAfter=No` у токена, за которым в абзаце нет пробела, `SpacesAfter`, если там не один пробел (`SpacesAfter=\n` - перевод строки), и `SpacesBefore` у первого токена абзаца с отступом. Комментарий `text` собирается из токенов и промежутков между ними в одну строку, без невидимых символов, у входа `tokens` - из токенов через пробел. Токены, леммы и текст - в Unicode NFC, как требует CoNLL-U.
 
 ``` bash
 echo "Мы стали друзьями в ковиде." | rumorph -f conllu
@@ -92,7 +92,7 @@ echo "Мы стали друзьями." | rumorph -f tsv
 
 ### jsonl
 
-[JSON Lines](https://jsonlines.org/): предложение в строке - текст (если он есть на входе) и токены со всеми разборами: лемма, часть речи, признаки, пометы, вероятность и [источник разбора](analysis.md). Ниже - одна строка вывода, отформатированная для чтения, у «стали» - два разбора из шести.
+[JSON Lines](https://jsonlines.org/): предложение в строке - текст (если он есть на входе) и токены со всеми разборами: слово в стандартном написании (с «ё»), лемма, часть речи, признаки, пометы, вероятность и [источник разбора](analysis.md). Ниже - одна строка вывода, отформатированная для чтения, у «стали» - два разбора из шести.
 
 ``` bash
 echo "Мы стали" | rumorph -f jsonl
@@ -103,13 +103,13 @@ echo "Мы стали" | rumorph -f jsonl
   "text": "Мы стали",
   "tokens": [
     {"word": "Мы", "analyses": [
-      {"lemma": "мы", "pos": "PRON", "feats": {"Case": "Nom", "Number": "Plur", "Person": "1", "PronType": "Prs"},
+      {"word": "мы", "lemma": "мы", "pos": "PRON", "feats": {"Case": "Nom", "Number": "Plur", "Person": "1", "PronType": "Prs"},
        "labels": [], "prob": 1, "source": "dictionary"}
     ]},
     {"word": "стали", "analyses": [
-      {"lemma": "стать", "pos": "VERB", "feats": {"Aspect": "Perf", "Mood": "Ind", "Number": "Plur", "Tense": "Past", "VerbForm": "Fin", "Voice": "Act"},
+      {"word": "стали", "lemma": "стать", "pos": "VERB", "feats": {"Aspect": "Perf", "Mood": "Ind", "Number": "Plur", "Tense": "Past", "VerbForm": "Fin", "Voice": "Act"},
        "labels": ["intr"], "prob": 0.9999998067807299, "source": "dictionary"},
-      {"lemma": "сталь", "pos": "NOUN", "feats": {"Animacy": "Inan", "Case": "Gen", "Gender": "Fem", "Number": "Sing"},
+      {"word": "стали", "lemma": "сталь", "pos": "NOUN", "feats": {"Animacy": "Inan", "Case": "Gen", "Gender": "Fem", "Number": "Sing"},
        "labels": [], "prob": 0.00000011791805843300896, "source": "dictionary"}
     ]}
   ]

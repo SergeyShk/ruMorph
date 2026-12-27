@@ -56,7 +56,7 @@ Lemmas separated by spaces, a line per sentence; paragraphs are separated by a b
 
 ### conllu
 
-CoNLL-U as anySeg writes it: the number, token, lemma, part of speech and features, the `sent_id` and `text` comments. For the `text` input a file starts with the `newdoc` comment and a paragraph with `newpar`; MISC has `SpaceAfter=No` on a token not followed by a space in its paragraph, `SpacesAfter` when the space is not a single one (`SpacesAfter=\n` is a line break) and `SpacesBefore` on the first token of an indented paragraph. The `text` comment is built from the tokens and the spaces between them on one line, without invisible characters; for the `tokens` input it is the tokens separated by spaces. Tokens, lemmas and the text are in Unicode NFC, as CoNLL-U requires.
+CoNLL-U as anySeg writes it: the number, token, lemma, part of speech and features, the `sent_id` and `text` comments. A file starts with the `newdoc` comment and a paragraph with `newpar` (the sentences of the `tokens` input are one paragraph); MISC has `SpaceAfter=No` on a token not followed by a space in its paragraph, `SpacesAfter` when the space is not a single one (`SpacesAfter=\n` is a line break) and `SpacesBefore` on the first token of an indented paragraph. The `text` comment is built from the tokens and the spaces between them on one line, without invisible characters; for the `tokens` input it is the tokens separated by spaces. Tokens, lemmas and the text are in Unicode NFC, as CoNLL-U requires.
 
 ``` bash
 echo "Мы стали друзьями в ковиде." | rumorph -f conllu
@@ -92,7 +92,7 @@ echo "Мы стали друзьями." | rumorph -f tsv
 
 ### jsonl
 
-[JSON Lines](https://jsonlines.org/): a sentence per line - the text (when the input has it) and the tokens with all their analyses: the lemma, part of speech, features, labels, probability and [source of the analysis](analysis.md). Below is one line of output formatted for reading, with two of the six analyses of «стали».
+[JSON Lines](https://jsonlines.org/): a sentence per line - the text (when the input has it) and the tokens with all their analyses: the word in its standard spelling (with «ё»), the lemma, part of speech, features, labels, probability and [source of the analysis](analysis.md). Below is one line of output formatted for reading, with two of the six analyses of «стали».
 
 ``` bash
 echo "Мы стали" | rumorph -f jsonl
@@ -103,13 +103,13 @@ echo "Мы стали" | rumorph -f jsonl
   "text": "Мы стали",
   "tokens": [
     {"word": "Мы", "analyses": [
-      {"lemma": "мы", "pos": "PRON", "feats": {"Case": "Nom", "Number": "Plur", "Person": "1", "PronType": "Prs"},
+      {"word": "мы", "lemma": "мы", "pos": "PRON", "feats": {"Case": "Nom", "Number": "Plur", "Person": "1", "PronType": "Prs"},
        "labels": [], "prob": 1, "source": "dictionary"}
     ]},
     {"word": "стали", "analyses": [
-      {"lemma": "стать", "pos": "VERB", "feats": {"Aspect": "Perf", "Mood": "Ind", "Number": "Plur", "Tense": "Past", "VerbForm": "Fin", "Voice": "Act"},
+      {"word": "стали", "lemma": "стать", "pos": "VERB", "feats": {"Aspect": "Perf", "Mood": "Ind", "Number": "Plur", "Tense": "Past", "VerbForm": "Fin", "Voice": "Act"},
        "labels": ["intr"], "prob": 0.9999998067807299, "source": "dictionary"},
-      {"lemma": "сталь", "pos": "NOUN", "feats": {"Animacy": "Inan", "Case": "Gen", "Gender": "Fem", "Number": "Sing"},
+      {"word": "стали", "lemma": "сталь", "pos": "NOUN", "feats": {"Animacy": "Inan", "Case": "Gen", "Gender": "Fem", "Number": "Sing"},
        "labels": [], "prob": 0.00000011791805843300896, "source": "dictionary"}
     ]}
   ]
