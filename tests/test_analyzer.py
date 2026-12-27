@@ -96,7 +96,7 @@ def test_verify(morph, tmp_path):
     # Анализатор с проверкой восстанавливается из pickle тоже с проверкой
     verified = Analyzer(morph.path, verify=True)
     _, args = verified.__reduce__()
-    assert args[1] is True
+    assert args[-1] is True
     assert pickle.loads(pickle.dumps(verified)).analyze("стол") == morph.analyze("стол")
 
 
@@ -633,7 +633,7 @@ def test_annotate(morph):
     for forms, sentences, message in (
         (["Мы", None], [[0, 1]], "Каждое слово должно быть строкой"),
         ("Мы", [[0]], "Ожидается набор слов"),
-        (["Мы"], [["0"]], "Номер слова должен быть целым числом, а не str"),
+        (["Мы"], [["0"]], "слова типа SimpleNamespace должен быть целым числом, а не str"),
     ):
         with pytest.raises(TypeError, match=message):
             morph.annotate(Document(forms, sentences))
@@ -649,11 +649,22 @@ def test_annotate_not_a_document(morph):
     with pytest.raises(TypeError, match=f"^{protocol}, а не str$") as error:
         morph.annotate("Мы стали друзьями.")
     assert isinstance(error.value.__cause__, AttributeError)
-    lists = Document(["Мы"], [[0]])
-    lists.sentences = [["Мы"]]
-    with pytest.raises(TypeError, match="должны быть words, у слова - index, а не list"):
-        morph.annotate(lists)
-    assert lists.columns == {}
+    document = Document(["Мы"], [[0]])
+    for sentences, message in (
+        ([["Мы"]], "Предложение документа должно быть объектом с words, а не list"),
+        (
+            [SimpleNamespace(words=["Мы"])],
+            "Номер index слова типа str должен быть целым числом, а не builtin_function_or_method",
+        ),
+        (
+            [SimpleNamespace(words=[0])],
+            "Слово документа должно быть объектом с номером index, а не int",
+        ),
+    ):
+        document.sentences = sentences
+        with pytest.raises(TypeError, match=f"^{message}$"):
+            morph.annotate(document)
+    assert document.columns == {}
 
 
 def test_lemmatize(morph):
@@ -1046,8 +1057,14 @@ def test_own_words_sample_pair():
     assert pickle.loads(pickle.dumps(morph)).analyze("зечет") == morph.analyze("зечет")
     with pytest.raises(ValueError, match="У образца «печь» лексемы разных частей речи"):
         Analyzer(words={"зечь": ("печь", "")})
-    for pair in (["геймер"], ["геймер", "NOUN", ""], ["геймер", 1], {"геймер", "NOUN"}):
-        with pytest.raises(TypeError, match="Образец должен быть строкой или парой строк"):
+    expected = "^Образец должен быть строкой или парой строк «образец, часть речи», а "
+    for pair, reason in (
+        (["геймер"], "не list из 1 элементов"),
+        (("геймер", "NOUN", ""), "не tuple из 3 элементов"),
+        (["геймер", None], "элемент 1 - NoneType"),
+        ({"геймер", "NOUN"}, "не set"),
+    ):
+        with pytest.raises(TypeError, match=f"{expected}{reason}$"):
             Analyzer(words={"вайбкодер": pair})
 
 
