@@ -8,7 +8,7 @@ nav:
       - О проекте: index.md
       - Установка: installation.md
       - Переход с pymorphy: migration.md
-      - Сравнение: performance.md
+      - Сравнение: comparison.md
       - Исключения: exceptions.md
       - Авторы: authors.md
     - Анализатор: analyzer.md
@@ -54,6 +54,14 @@ plugins:
       lang:
         - ru
         - en
+  # Карточки ссылок; локально выключены - им нужна системная библиотека cairo
+  - social:
+      enabled: !ENV [CI, false]
+      cards_layout_options:
+        background_color: "#ffffff"
+        color: "#1976d2"
+        logo: docs/img/favicon.png
+        font_family: Source Sans 3
   - i18n:
       docs_structure: suffix
       fallback_to_default: true
@@ -87,7 +95,7 @@ extra:
     - icon: fontawesome/brands/github
       link: https://github.com/SergeyShk
     - icon: fontawesome/brands/linkedin
-      link: https://www.linkedin.com/in/kouki91/
+      link: https://www.linkedin.com/in/sshkarin/
 
 extra_css:
   - css/extra.css

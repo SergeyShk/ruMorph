@@ -39,7 +39,7 @@ Analysis and lemmatization are 6-8 times faster than in pymorphy3 with the `pymo
 * **[Inflection](https://sergeyshk.github.io/ruMorph/en/inflection/)** - forms of a lexeme, a form by UD features, agreement with a number
 * **[The rumorph command](https://sergeyshk.github.io/ruMorph/en/cli/)** - analysis of files and streams: lemmas, CoNLL-U, TSV, JSON Lines and text with «ё» restored
 * **[Migrating from pymorphy](https://sergeyshk.github.io/ruMorph/en/migration/)** - pymorphy2 and pymorphy3 calls, parts of speech and grammemes and their counterparts
-* **[Comparison](https://sergeyshk.github.io/ruMorph/en/performance/)** - accuracy and speed compared with pymorphy3, mystem, spaCy, Stanza and Slovnet, dictionary loading and memory
+* **[Comparison](https://sergeyshk.github.io/ruMorph/en/comparison/)** - accuracy and speed compared with pymorphy3, mystem, spaCy, Stanza and Slovnet, dictionary loading and memory
 
 > [!NOTE]
 > Early version: before 1.0 the API may change between 0.x versions, changes are described in the release notes.
@@ -303,7 +303,7 @@ The share of words whose first analysis has the right part of speech and lemma, 
 
 In context (`analyze_sentence`) ruMorph is more accurate than all the taggers in the part of speech, lemma and features together on Taiga and GSD (90.6 and 81.8 % of words against 85.6 and 80.4 % for Stanza), and on SynTagRus it is level with Stanza (93.8 and 93.5 %), although Stanza is trained on SynTagRus. Meanwhile it handles 139 thousand tokens per second against 3,032 for Stanza. ruMorph answers a short text together with loading in 7 ms against 0.2-2 s for the taggers, processes share the dictionary, and every further one adds 2.6 MB. Measured on Apple M3 Pro, Python 3.11.
 
-See the [documentation](https://sergeyshk.github.io/ruMorph/en/performance/) for context taggers, the chart of speed by text size, operations compared with pymorphy3, memory and how it was measured.
+See the [documentation](https://sergeyshk.github.io/ruMorph/en/comparison/) for context taggers, the chart of speed by text size, operations compared with pymorphy3, memory and how it was measured.
 
 </details>
 

@@ -71,7 +71,7 @@ The analyzer finds every word in the dictionary - it holds all the analyses of t
 
     Accuracy and speed compared with pymorphy3, mystem, spaCy, Stanza and Slovnet, dictionary loading and memory
 
-    [:octicons-arrow-right-24: Comparison](performance.md)
+    [:octicons-arrow-right-24: Comparison](comparison.md)
 
 -   :material-alert-circle-outline:{ .lg .middle } __Exceptions__
 

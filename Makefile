@@ -55,13 +55,16 @@ ruff: deps ## Проверить и отформатировать код Python
 ifeq ($(MODE), ci)
 	uv run ruff check $(SRC_PATH) $(SCRIPTS_PATH) $(TESTS_PATH)
 	uv run ruff format $(SRC_PATH) $(SCRIPTS_PATH) $(TESTS_PATH) --check
+	git ls-files -z '*.md' | xargs -0 uv run ruff format --check
 else
 	uv run ruff check $(SRC_PATH) $(SCRIPTS_PATH) $(TESTS_PATH) --fix
 	uv run ruff format $(SRC_PATH) $(SCRIPTS_PATH) $(TESTS_PATH)
+	git ls-files -z '*.md' | xargs -0 uv run ruff format
 endif
 
 format: deps ## Отформатировать код
 	uv run ruff format $(SRC_PATH) $(SCRIPTS_PATH) $(TESTS_PATH)
+	git ls-files -z '*.md' | xargs -0 uv run ruff format
 	cargo fmt --all
 
 mypy: deps ## Проверить типы с помощью mypy и заглушки модуля - с помощью stubtest
