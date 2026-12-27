@@ -41,7 +41,7 @@ COMMANDS = re.compile(
     COMMAND.pattern + r"\n(?:```\n\n``` ?(\w*)\n)?(.*?)\n(?=\$ |```)", re.MULTILINE | re.DOTALL
 )
 # Пример с приглашением `>>>`
-PROMPTS = re.compile(r"^ *``` ?python\n([^`]*?>>> .*?)^ *```", re.MULTILINE | re.DOTALL)
+PROMPTS = re.compile(r"^ *``` ?\w+\n([^`]*?>>> .*?)^ *```", re.MULTILINE | re.DOTALL)
 FRACTION = re.compile(r"\d+\.\d+")
 CLASSES = [
     value
