@@ -1,7 +1,6 @@
 # /// script
 # requires-python = ">=3.11,<3.14"
 # dependencies = [
-#     "rumorph",
 #     "pymorphy3==2.0.6",
 #     "pymorphy3-dicts-ru==2.4.417150.4580142",
 #     "pymystem3==0.2.0",
@@ -13,7 +12,8 @@
 # ]
 # ///
 """
-Сравнение ruMorph с другими анализаторами: точность на тестовых частях трибанков UD и скорость
+Сравнение ruMorph с другими анализаторами: точность на тестовых частях трибанков UD, словоизменение
+и скорость
 
 Описание:
     Скачивает тестовые части UD_Russian-SynTagRus, UD_Russian-Taiga и UD_Russian-GSD
@@ -23,24 +23,28 @@
     (оракул), теггеры с контекстом (ruMorph с контекстом, spaCy, Stanza, Slovnet) - по своему
     ответу. Части речи
     pymorphy3 и mystem переводятся в UD простой таблицей (`PYMORPHY_POS`, `MYSTEM_POS`), падеж
-    и число - тоже; признаки UD целиком сравниваются только у систем с признаками UD. Скорость -
+    и число - тоже; признаки UD целиком сравниваются только у систем с признаками UD.
+    Словоизменение - дают ли ruMorph и pymorphy3 по лемме и признакам эталона его форму
+    существительного, прилагательного и глагола. Скорость -
     токены в секунду на SynTagRus test без загрузки (лучший из двух прогонов), а для графика -
     полное время с импортом и загрузкой в отдельном процессе на тексте разного объема. Пишет
     таблицы Markdown, results.json в каталог данных (прогон части систем обновляет только их
-    результаты) и график SVG. Версии всех пакетов закреплены в compare.py.lock; ruMorph - версия
-    из него или колесо из `--with`: сборка `--with-editable` отладочная, ее скорость
+    результаты) и график SVG. Версии остальных пакетов закреплены в compare.py.lock; ruMorph -
+    колесо или версия из `--with`: сборка `--with-editable` отладочная, ее скорость
     не показательна.
 
 Пример использования:
-    uv run scripts/compare.py build/compare --chart docs/img/speed.svg
+    uv run --with rumorph==X.Y.Z scripts/compare.py build/compare --chart docs/img/speed.svg
     uv run --with dist/rumorph-*.whl scripts/compare.py build/compare --systems rumorph pymorphy3
 """
 
 import argparse
+import contextlib
 import hashlib
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -149,6 +153,24 @@ PYMORPHY_CASE = {
     "loc2": "Loc",
     "voct": "Voc",
 }
+# Граммемы OpenCorpora для признаков UD запрошенной формы (`form_feats`); наклонение и вид формы
+# глагола - в `pymorphy_grammemes`
+PYMORPHY_GRAMMEMES = {
+    "Case": {
+        "Nom": "nomn",
+        "Gen": "gent",
+        "Dat": "datv",
+        "Acc": "accs",
+        "Ins": "ablt",
+        "Loc": "loct",
+    },
+    "Number": {"Sing": "sing", "Plur": "plur"},
+    "Gender": {"Masc": "masc", "Fem": "femn", "Neut": "neut"},
+    "Animacy": {"Anim": "anim", "Inan": "inan"},
+    "Tense": {"Past": "past", "Pres": "pres", "Fut": "futr"},
+    "Person": {"1": "1per", "2": "2per", "3": "3per"},
+    "Voice": {"Act": "actv", "Pass": "pssv"},
+}
 # Части речи mystem в UD; имена собственные - по граммемам `MYSTEM_PROPER`
 MYSTEM_POS = {
     "S": "NOUN",
@@ -181,6 +203,12 @@ MYSTEM_CASE = {
 NUMBER = {"sing": "Sing", "plur": "Plur", "ед": "Sing", "мн": "Plur"}
 # Процессоры Stanza: токены даны, нужны часть речи, признаки и лемма
 STANZA_PROCESSORS = "tokenize,pos,lemma"
+# Словоизменение: слова из русских букв, глаголы с леммой-инфинитивом; части речи, которые
+# анализаторы делят по-разному
+RUSSIAN = re.compile(r"[а-яё]+(-[а-яё]+)*")
+INFINITIVE = re.compile(r"(ть|ти|чь)(ся|сь)?$")
+REFLEXIVE = re.compile(r"с[яь]$")
+SAME_LEXEME = ({"NOUN", "PROPN"}, {"VERB", "AUX"}, {"ADJ", "DET"})
 # Объем текста для графика скорости, токенов
 SIZES = (10, 100, 1_000, 10_000, 100_000)
 
@@ -338,6 +366,16 @@ def rumorph_context_system(data: Path) -> System:
     return System(lambda text: [morph.analyze_sentence(s) for s in text], convert)
 
 
+def pymorphy_pos(tag) -> str:
+    """Часть речи UD по тегу pymorphy3"""
+    # У токенов без части речи («NUMB,intg», «LATN») - первая граммема записи тега
+    pos = PYMORPHY_POS.get(tag.POS or str(tag).split(",")[0].split(" ")[0], "X")
+    if pos == "NOUN" and tag.grammemes & PYMORPHY_PROPER:
+        return "PROPN"
+    # Местоименное прилагательное («который», «этот») - DET, как APRO у mystem
+    return "DET" if pos == "ADJ" and "Apro" in tag.grammemes else pos
+
+
 def pymorphy_system(data: Path) -> System:
     """pymorphy3: все разборы токена, часть речи, падеж и число - по таблицам"""
     import pymorphy3
@@ -346,19 +384,12 @@ def pymorphy_system(data: Path) -> System:
 
     def candidate(parse) -> Candidate:
         tag = parse.tag
-        # У токенов без части речи («NUMB,intg», «LATN») - первая граммема записи тега
-        pos = PYMORPHY_POS.get(tag.POS or str(tag).split(",")[0].split(" ")[0], "X")
-        if pos == "NOUN" and tag.grammemes & PYMORPHY_PROPER:
-            pos = "PROPN"
-        # Местоименное прилагательное («который», «этот») - DET, как APRO у mystem
-        if pos == "ADJ" and "Apro" in tag.grammemes:
-            pos = "DET"
         feats = {}
         if tag.case in PYMORPHY_CASE:
             feats["Case"] = PYMORPHY_CASE[tag.case]
         if tag.number in NUMBER:
             feats["Number"] = NUMBER[tag.number]
-        return parse.normal_form, pos, feats
+        return parse.normal_form, pymorphy_pos(tag), feats
 
     def convert(text: list[list[str]], found: object) -> list[list[list[Candidate]]]:
         return [[[candidate(p) for p in parses] for parses in s] for s in found]
@@ -568,6 +599,191 @@ def scores(
     return result
 
 
+def form_feats(token: Token) -> dict[str, str] | None:
+    """
+    Признаки, которые задают форму слова среди форм лексемы
+
+    Аргументы:
+        token (Token): Эталонный токен
+
+    Вывод:
+        dict[str, str] | None: Признаки UD; `None`, если слово не изменяется или это форма леммы:
+            именительный падеж единственного числа (у прилагательного - мужского рода), инфинитив
+    """
+    feats, lemma = token.feats, token.lemma.lower()
+
+    def pick(*names: str) -> dict[str, str]:
+        return {name: feats[name] for name in names if name in feats}
+
+    def agreement() -> dict[str, str]:
+        """Признаки прилагательного и причастия: род - в единственном числе, одушевленность -
+        в винительном падеже мужского рода и множественного числа, у кратких форм падежа нет (GSD
+        его пишет)"""
+        singular = feats.get("Number") == "Sing"
+        gender = ("Gender",) if singular else ()
+        if "Variant" in feats:
+            return pick("Variant", "Number", *gender)
+        animate = feats.get("Case") == "Acc" and not (singular and feats.get("Gender") != "Masc")
+        return pick("Case", "Number", *gender, *(("Animacy",) if animate else ()))
+
+    if feats.get("Case", "Nom") not in PYMORPHY_GRAMMEMES["Case"]:
+        return None
+    if token.pos in ("NOUN", "PROPN"):
+        ask = pick("Case", "Number")
+        return ask if len(ask) == 2 and ask != {"Case": "Nom", "Number": "Sing"} else None
+    if token.pos == "ADJ":
+        if feats.get("Degree") == "Cmp":
+            return {"Degree": "Cmp"}
+        ask = agreement()
+        base = {"Case": "Nom", "Number": "Sing", "Gender": "Masc"}
+        return ask if "Number" in ask and ask != base else None
+    if token.pos not in ("VERB", "AUX") or not INFINITIVE.search(lemma):
+        return None
+    form = feats.get("VerbForm")
+    if form == "Conv":
+        return pick("VerbForm", "Tense")
+    if form == "Part":
+        # У возвратного глагола залог один, но в трибанках он помечен по-разному
+        voice = ("Voice",) if feats.get("Voice") in ("Act", "Pass") else ()
+        voice = () if REFLEXIVE.search(lemma) else voice
+        return pick("VerbForm", "Tense", *voice) | agreement()
+    if form != "Fin":
+        return None
+    if feats.get("Mood") == "Imp":
+        return pick("VerbForm", "Mood", "Number", "Person")
+    if feats.get("Tense") == "Past":
+        gender = ("Gender",) if feats.get("Number") == "Sing" else ()
+        return pick("VerbForm", "Mood", "Tense", "Number", *gender)
+    ask = pick("VerbForm", "Mood", "Tense", "Number", "Person")
+    # В SynTagRus «будет» - настоящее время, как «есть»
+    future = lemma == "быть" and token.word.lower().startswith("буд")
+    return ask | {"Tense": "Fut"} if future else ask
+
+
+def inflection_tasks(text: list[list[Token]]) -> list[tuple[str, str, dict[str, str], str]]:
+    """
+    Задачи словоизменения: изменяемые слова (`form_feats`) из русских букв без опечаток и форм
+    страдательного залога на -ся с леммой без него («строится» - «строить»): `inflect`
+    невозвратного глагола их не дает ни у одной из систем. Сокращения с полной леммой («млн» -
+    «миллион») остаются: признаков, по которым их можно отсеять, в трибанках нет
+
+    Аргументы:
+        text (list[list[Token]]): Эталонные предложения
+
+    Вывод:
+        list[tuple[str, str, dict[str, str], str]]: Лемма, часть речи, признаки формы и форма
+    """
+    result = []
+    for token in (token for sentence in text for token in sentence):
+        lemma, form = token.lemma.lower(), token.word.lower()
+        ask = form_feats(token)
+        if not ask or "Typo" in token.feats:
+            continue
+        if not RUSSIAN.fullmatch(lemma) or not RUSSIAN.fullmatch(form):
+            continue
+        passive = token.feats.get("Voice") == "Pass"
+        if passive and REFLEXIVE.search(form) and not REFLEXIVE.search(lemma):
+            continue
+        result.append((lemma, token.pos, ask, form))
+    return result
+
+
+# Форма слова по лемме, части речи и признакам; `None`, если системе она неизвестна
+Inflect = Callable[[str, str, dict[str, str]], str | None]
+
+
+def lexemes(candidates: list[tuple[str, str, object]], lemma: str, pos: str) -> list:
+    """Разборы слова-леммы той же или близкой части речи: сначала те, у которых оно и есть лемма,
+    затем - той же части речи"""
+    near = next((group for group in SAME_LEXEME if pos in group), {pos})
+    found = [c for c in candidates if c[1] in near]
+    found.sort(key=lambda c: (norm(c[0]) != norm(lemma), c[1] != pos))
+    return [value for _, _, value in found]
+
+
+def rumorph_inflector() -> Inflect:
+    """ruMorph: `inflect` первого разбора леммы, у которого есть форма"""
+    from rumorph import Analyzer, FormNotFoundError
+
+    morph = Analyzer()
+
+    def inflect(lemma: str, pos: str, feats: dict[str, str]) -> str | None:
+        for lexeme in lexemes([(a.lemma, a.pos, a) for a in morph.analyze(lemma)], lemma, pos):
+            with contextlib.suppress(FormNotFoundError):
+                return lexeme.inflect(**feats)
+        return None
+
+    return inflect
+
+
+def pymorphy_grammemes(feats: dict[str, str]) -> set[str]:
+    """Признаки формы граммемами OpenCorpora"""
+    result = {
+        PYMORPHY_GRAMMEMES[name][value]
+        for name, value in feats.items()
+        if name in PYMORPHY_GRAMMEMES
+    }
+    short = "Variant" in feats
+    form = feats.get("VerbForm")
+    if form == "Part":
+        result.add("PRTS" if short else "PRTF")
+    elif form == "Conv":
+        result.add("GRND")
+    elif form == "Fin":
+        if feats["Mood"] == "Imp":
+            # Лица у повелительных форм нет: «пойди» - `excl`, «пойдем» - `incl`
+            who = "incl" if feats.get("Person") == "1" else "excl"
+            result = result - {"1per", "2per"} | {"impr", who}
+        result.add("VERB")
+    elif short:
+        result.add("ADJS")
+    elif feats.get("Degree") == "Cmp":
+        result.add("COMP")
+    return result
+
+
+def pymorphy_inflector() -> Inflect:
+    """pymorphy3: `inflect` первого разбора леммы, у которого есть форма"""
+    import pymorphy3
+
+    morph = pymorphy3.MorphAnalyzer()
+
+    def inflect(lemma: str, pos: str, feats: dict[str, str]) -> str | None:
+        candidates = [(p.normal_form, pymorphy_pos(p.tag), p) for p in morph.parse(lemma)]
+        grammemes = pymorphy_grammemes(feats)
+        # У форм безличного глагола лица нет: «хочется»
+        forms = (
+            lexeme.inflect(grammemes - {"3per"} if "Impe" in lexeme.tag else grammemes)
+            for lexeme in lexemes(candidates, lemma, pos)
+        )
+        return next((form.word for form in forms if form), None)
+
+    return inflect
+
+
+INFLECTORS = {"rumorph": rumorph_inflector, "pymorphy3": pymorphy_inflector}
+
+
+def inflection(name: str, gold: dict[str, list[list[Token]]]) -> dict[str, float]:
+    """
+    Доля слов, форму которых система дает по лемме и признакам эталона
+
+    Аргументы:
+        name (str): Система
+        gold (dict[str, list[list[Token]]]): Набор - эталонные предложения
+
+    Вывод:
+        dict[str, float]: Набор - доля в процентах
+    """
+    inflect = INFLECTORS[name]()
+    result = {}
+    for dataset, text in gold.items():
+        tasks = inflection_tasks(text)
+        hits = sum(norm(inflect(*task) or "") == norm(form) for *task, form in tasks)
+        result[dataset] = 100 * hits / len(tasks)
+    return result
+
+
 def speed_run(name: str, data: Path, size: int) -> None:
     """
     Замер в чистом процессе: время импорта и загрузки системы, первого разбора первых `size`
@@ -719,14 +935,15 @@ def table(results: dict, names: list[str], keys: list[tuple[str, str]]) -> Itera
 
 def evaluate(systems: list[str], data: Path) -> dict:
     """
-    Точность систем на трех наборах и их скорость
+    Точность, словоизменение систем на трех наборах и их скорость
 
     Аргументы:
         systems (list[str]): Системы
         data (Path): Каталог данных
 
     Вывод:
-        dict: Метрики качества по наборам, токены в секунду и время на тексте разного объема
+        dict: Метрики качества и словоизменение по наборам, токены в секунду и время на тексте
+            разного объема
     """
     gold = {}
     for dataset, (treebank, name, commit, digest) in DATASETS.items():
@@ -748,6 +965,8 @@ def evaluate(systems: list[str], data: Path) -> dict:
         full = measure(name, data, 0)
         speed = full["tokens"] / full["best"]
         results[name] = {"quality": quality, "speed": speed, "curve": curve}
+        if name in INFLECTORS:
+            results[name]["inflection"] = inflection(name, gold)
         print(f"{TITLES[name]}: {speed:,.0f} токенов/с", file=sys.stderr)
     return results
 
@@ -822,6 +1041,12 @@ def main() -> None:
             values = [results[name]["quality"][dataset].get(key) for key, _ in keys]
             cells = ["-" if v is None else f"{v:.1f}".replace(".", ",") for v in values]
             print(f"| {TITLES[name]} | " + " | ".join(cells) + " |")
+    print("\n## Словоизменение\n")
+    print("| Система | " + " | ".join(DATASETS) + " |")
+    print("| :-- | " + " | ".join(":--" for _ in DATASETS) + " |")
+    for name in (name for name in results if "inflection" in results[name]):
+        shares = [f"{results[name]['inflection'][dataset]:.1f}" for dataset in DATASETS]
+        print(f"| {TITLES[name]} | " + " | ".join(shares).replace(".", ",") + " |")
     print("\n## Скорость\n")
     sizes = " | ".join(f"{size:,}".replace(",", " ") for size in SIZES)
     print(f"| Система | токенов/с | {sizes} |")

@@ -71,7 +71,7 @@
 
     Точность и скорость в сравнении с pymorphy3, mystem, spaCy, Stanza и Slovnet, загрузка словаря и память
 
-    [:octicons-arrow-right-24: Сравнение](performance.md)
+    [:octicons-arrow-right-24: Сравнение](comparison.md)
 
 -   :material-alert-circle-outline:{ .lg .middle } __Исключения__
 
