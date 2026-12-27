@@ -2256,6 +2256,10 @@ fn _rumorph(m: &Bound<'_, PyModule>) -> PyResult<()> {
         os.call_method("register_at_fork", (), Some(&handlers))?;
     }
     m.add("__version__", package_version())?;
+    m.add(
+        "__all__",
+        ["Analysis", "Analyzer", "FormNotFoundError", "__version__"],
+    )?;
     let sys = m.py().import("sys")?;
     if let Ok(enabled) = sys.getattr("_is_gil_enabled") {
         GIL_DISABLED.store(!enabled.call0()?.is_truthy()?, Ordering::Relaxed);

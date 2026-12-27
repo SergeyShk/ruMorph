@@ -80,9 +80,8 @@ jobs:
         with:
           path: build/opencorpora/raw
           key: opencorpora-${{ hashFiles('scripts/export_opencorpora.py') }}
-          # На Windows хэш скрипта с CRLF другой: подходит любой прежний кэш, download сверяет SHA-256
+          # Подходит любой прежний кэш: download сверяет SHA-256
           restore-keys: opencorpora-
-          enableCrossOsArchive: true
       - name: Cache UD
         # Обучающие части трибанков UD_Russian-Taiga и GSD - с GitHub: скачиваются один раз на версию скрипта,
         # download сверяет SHA-256 и файлов кэша
@@ -91,7 +90,6 @@ jobs:
           path: build/ud/raw
           key: ud-${{ hashFiles('scripts/export_ud.py') }}
           restore-keys: ud-
-          enableCrossOsArchive: true
       - name: Build dictionary
         run: |
           uv run --no-sync python scripts/export_opencorpora.py build/opencorpora

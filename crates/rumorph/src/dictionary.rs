@@ -44,7 +44,7 @@ pub use guess::GuessIndex;
 pub use own::Sample;
 #[cfg(any(test, feature = "build"))]
 pub(crate) use paradigm::Model as ParadigmModel;
-#[cfg(any(test, feature = "build"))]
+#[cfg(feature = "build")]
 pub(crate) use paradigm::sources as paradigm_sources;
 use parts::with_particle;
 pub use ud::UdTag;
