@@ -18,7 +18,7 @@ use pyo3::exceptions::{
 };
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyFloat, PyFrozenSet, PyInt, PyString, PyTuple};
+use pyo3::types::{PyDict, PyFloat, PyFrozenSet, PyInt, PySequence, PyString, PyTuple};
 
 /// Сколько слов `analyze_many` и `lemmatize` разбирают за раз без GIL: между кусками
 /// переводятся результаты и проверяется Ctrl+C
@@ -370,7 +370,7 @@ impl Analysis {
             py_repr(py, &self.inner.word)?,
             py_repr(py, &self.inner.lemma)?,
             py_repr(py, &ud.pos)?,
-            py_repr(py, &ud.feats)?,
+            self.feats(py)?.repr()?,
             py_repr(py, &ud.labels)?,
             PyFloat::new(py, self.inner.prob).repr()?,
             py_repr(py, self.inner.source.as_str())?
@@ -926,12 +926,12 @@ fn package_version() -> String {
 /// есть в потоке (pickle разборов не создает анализатор на каждый разбор), иначе новый со словарем
 /// файла, а если файла уже нет - со словарем, загруженным из него в процессе
 #[pyfunction]
-#[pyo3(signature = (path, words=None, verify=false))]
+#[pyo3(signature = (path, verify=false, words=None))]
 fn _analyzer(
     py: Python<'_>,
     path: Option<PathBuf>,
-    words: Option<String>,
     verify: bool,
+    words: Option<String>,
 ) -> PyResult<Py<Analyzer>> {
     let explicit = path.is_some();
     let path = Analyzer::resolve(py, path)?;
@@ -1000,13 +1000,14 @@ fn _analyzer(
 ///
 /// Аргументы:
 ///     path (str | os.PathLike | None): Путь к файлу словаря; по умолчанию - словарь из пакета
-///     words (Mapping[str, str | tuple[str, str]] | None): Свои слова и их образцы: слово
-///         изменяется как словарное слово-образец в той же форме (обычно в начальной). Если
-///         у образца лексемы разных частей речи, образец - пара «слово, часть речи UD».
-///         Образцом может быть и свое слово, стоящее раньше
 ///     verify (bool): Проверить словарь целиком - для файла из ненадежного источника: загрузка
 ///         проверяет контрольную сумму и строение таблиц, а проверка еще обходит автоматы
 ///         и читает контекстную модель (десятки миллисекунд, один раз на словарь)
+///     words (Mapping[str, str | Sequence[str]] | None): Свои слова и их образцы: слово
+///         изменяется как словарное слово-образец в той же форме (обычно в начальной). Если
+///         у образца лексемы разных частей речи, образец - пара «слово, часть речи UD», кортеж
+///         или список; пустая часть речи - как без нее. Образцом может быть и свое слово,
+///         стоящее раньше
 ///
 /// Исключения:
 ///     FileNotFoundError: Если файла словаря нет
@@ -1060,15 +1061,13 @@ impl OwnWords {
             .collect()
     }
 
-    /// Записывается ли слово строкой без потерь: без табуляций и переводов строк в полях и без
-    /// пустой части речи
+    /// Записывается ли слово строкой без потерь: без табуляций и переводов строк в полях
     fn fits((word, like, pos): &OwnWord) -> bool {
         let fields = [Some(word.as_str()), Some(like.as_str()), pos.as_deref()];
         fields
             .into_iter()
             .flatten()
             .all(|field| !field.contains(['\t', '\n', '\r']))
-            && pos.as_deref() != Some("")
     }
 
     fn parse(text: &str) -> Vec<OwnWord> {
@@ -1118,14 +1117,14 @@ thread_local! {
 impl Analyzer {
     #[new]
     #[pyo3(
-        signature = (path=None, words=None, *, verify=None),
-        text_signature = "(path=None, words=None, *, verify=False)"
+        signature = (path=None, *, verify=None, words=None),
+        text_signature = "(path=None, *, verify=False, words=None)"
     )]
     fn new(
         py: Python<'_>,
         path: Option<&Bound<'_, PyAny>>,
-        words: Option<&Bound<'_, PyAny>>,
         verify: Option<&Bound<'_, PyAny>>,
+        words: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let verify = flag("verify", verify, false)?;
         let path = match path {
@@ -1152,11 +1151,11 @@ impl Analyzer {
     fn __reduce__<'py>(
         &self,
         py: Python<'py>,
-    ) -> Reduced<'py, (Option<PathBuf>, Option<Py<PyString>>, bool)> {
+    ) -> Reduced<'py, (Option<PathBuf>, bool, Option<Py<PyString>>)> {
         let restore = py.import("rumorph._rumorph")?.getattr("_analyzer")?;
         let words = self.words.object.as_ref().map(|words| words.clone_ref(py));
         let path = self.explicit.then(|| self.path.clone());
-        Ok((restore, (path, words, self.verify)))
+        Ok((restore, (path, self.verify, words)))
     }
 
     /// Путь к файлу словаря
@@ -1328,37 +1327,44 @@ impl Analyzer {
     /// Описание:
     ///     Заполняет столбцы lemma, upos и feats слов документа первым разбором:
     ///     в контексте предложения, как analyze_sentence, или без контекста, как analyze;
-    ///     прежние значения столбцов заменяются. Документ - anyseg.Document или объект с теми же column("form"),
-    ///     sentences (у предложения - words, у слова - index) и set_columns. Разбор идет без GIL
+    ///     прежние значения столбцов заменяются. Документ - anyseg.Document или объект с теми же
+    ///     column("form"), sentences (у предложения - words, у слова - index) и set_columns.
+    ///     Разбор идет без GIL
     ///
     /// Аргументы:
     ///     document (anyseg.Document): Документ
     ///     context (bool): Выбирать разбор по соседним словам; False - по частотам словаря,
     ///         в разы быстрее и без контекстной модели
     ///
+    /// Вывод:
+    ///     anyseg.Document: Тот же документ
+    ///
     /// Исключения:
     ///     ValueError: Если нужна контекстная модель, а ее в словаре нет, или предложения
     ///         документа не идут подряд по всем его словам
-    ///     TypeError: Если формы документа не строки или номер слова не целое число
+    ///     TypeError: Если объект не документ, формы документа не строки или номер слова
+    ///         не целое число
     ///
     /// Пример использования:
     ///     >>> from anyseg import Segmenter
     ///     >>> from rumorph import Analyzer
-    ///     >>> document = Segmenter("ru").segment("Мы стали друзьями.")
-    ///     >>> Analyzer().annotate(document)
+    ///     >>> document = Analyzer().annotate(Segmenter("ru").segment("Мы стали друзьями."))
     ///     >>> [(word.lemma, word.upos) for word in document.words]
     ///     [('мы', 'PRON'), ('стать', 'VERB'), ('друг', 'NOUN'), ('.', 'PUNCT')]
     #[pyo3(
         signature = (document, *, context = None),
         text_signature = "($self, document, *, context=True)"
     )]
-    fn annotate(
+    fn annotate<'py>(
         &self,
-        py: Python<'_>,
-        document: &Bound<'_, PyAny>,
-        context: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<()> {
+        py: Python<'py>,
+        document: &Bound<'py, PyAny>,
+        context: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
         let context = flag("context", context, true)?;
+        let column = document_attribute(document, intern!(py, "column"))?;
+        let sentences = document_attribute(document, intern!(py, "sentences"))?;
+        let set_columns = document_attribute(document, intern!(py, "set_columns"))?;
         let dictionary = &self.shared.dictionary;
         // Модель проверяется до разбора, и у пустого документа тоже
         if context {
@@ -1366,20 +1372,20 @@ impl Analyzer {
                 .analyze_sentence::<&str>(&[])
                 .map_err(|err| PyValueError::new_err(err.to_string()))?;
         }
-        let forms = collect_words(&document.call_method1(intern!(py, "column"), ("form",))?)?;
+        let forms = collect_words(&column.call1(("form",))?)?;
         // Столбцы собираются по порядку предложений: они идут подряд и покрывают все слова
         let unordered =
             || PyValueError::new_err("предложения документа не идут подряд по всем его словам");
         let (mut ranges, mut next) = (Vec::new(), 0);
-        for sentence in document.getattr(intern!(py, "sentences"))?.try_iter()? {
-            let words = sentence?.getattr(intern!(py, "words"))?;
+        for sentence in sentences.try_iter()? {
+            let words = sentence_attribute(&sentence?, intern!(py, "words"))?;
             let words = words
                 .try_iter()
                 .map_err(|_| type_error("Слова предложения должны быть набором", &words))?;
             let (mut start, mut count) = (next, 0);
             for word in words {
                 if count == 0 {
-                    let index = word?.getattr(intern!(py, "index"))?;
+                    let index = sentence_attribute(&word?, intern!(py, "index"))?;
                     start = index
                         .extract::<isize>()
                         .map_err(|_| type_error("Номер слова должен быть целым числом", &index))?
@@ -1416,8 +1422,8 @@ impl Analyzer {
         columns.set_item("lemma", lemmas)?;
         columns.set_item("upos", parts)?;
         columns.set_item("feats", feats)?;
-        document.call_method(intern!(py, "set_columns"), (), Some(&columns))?;
-        Ok(())
+        set_columns.call((), Some(&columns))?;
+        Ok(document.clone())
     }
 
     /// Леммы списка словоформ
@@ -1508,8 +1514,8 @@ impl Analyzer {
     /// Пример использования:
     ///     >>> from rumorph import Analyzer
     ///     >>> info = Analyzer().dictionary_info
-    ///     >>> info["source"], info["license"], info["frequencies"]["treebanks"]
-    ///     ('opencorpora.org', 'CC BY-SA 4.0', ['UD_Russian-Taiga', 'UD_Russian-GSD'])
+    ///     >>> info["source"], info["license"], sorted(info["frequencies"]["treebanks"])
+    ///     ('opencorpora.org', 'CC BY-SA 4.0', ['UD_Russian-GSD', 'UD_Russian-Taiga'])
     #[getter]
     fn dictionary_info<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let dictionary = &self.shared.dictionary;
@@ -1717,7 +1723,7 @@ impl Analyzer {
         // Ядро такие слова отвергает, но и принятые pickle не восстановил бы
         if !lossless {
             return Err(PyValueError::new_err(
-                "В своем слове, образце или части речи табуляция или перевод строки, либо часть речи пустая",
+                "В своем слове, образце или части речи табуляция или перевод строки",
             ));
         }
         let object = Some(PyString::new(py, &text).unbind());
@@ -1973,8 +1979,8 @@ fn text(word: &Bound<'_, PyAny>) -> PyResult<String> {
     lossy(word)
 }
 
-/// Свои слова из словаря Python: слово - образец или пара «образец, часть речи»; непарные
-/// суррогаты заменяются на U+FFFD, как в запросе
+/// Свои слова из словаря Python: слово - образец или пара «образец, часть речи» (кортеж или
+/// список, как из JSON); непарные суррогаты заменяются на U+FFFD, как в запросе
 fn own_words(words: &Bound<'_, PyAny>) -> PyResult<Vec<OwnWord>> {
     let py = words.py();
     let not_mapping = || type_error("Свои слова должны быть словарем «слово: образец»", words);
@@ -2032,9 +2038,9 @@ fn sample_strings<'py>(
         return Some((like.clone(), None));
     }
     let pair = sample
-        .cast::<PyTuple>()
+        .cast::<PySequence>()
         .ok()
-        .filter(|pair| pair.len() == 2)?;
+        .filter(|pair| pair.len().is_ok_and(|len| len == 2))?;
     let like = pair.get_item(0).ok()?.cast_into::<PyString>().ok()?;
     let pos = pair.get_item(1).ok()?.cast_into::<PyString>().ok()?;
     Some((like, Some(pos)))
@@ -2048,6 +2054,48 @@ fn flag(name: &str, value: Option<&Bound<'_, PyAny>>, default: bool) -> PyResult
             .map_err(|_| type_error(&format!("Параметр {name} должен быть bool"), value)),
         _ => Ok(default),
     }
+}
+
+/// Метод или столбец документа `annotate`
+fn document_attribute<'py>(
+    document: &Bound<'py, PyAny>,
+    name: &Bound<'py, PyString>,
+) -> PyResult<Bound<'py, PyAny>> {
+    attribute(
+        document,
+        name,
+        "Документ должен быть anyseg.Document или объектом с column, sentences и set_columns",
+    )
+}
+
+/// Слова предложения документа или номер его слова
+fn sentence_attribute<'py>(
+    object: &Bound<'py, PyAny>,
+    name: &Bound<'py, PyString>,
+) -> PyResult<Bound<'py, PyAny>> {
+    attribute(
+        object,
+        name,
+        "У предложения документа должны быть words, у слова - index",
+    )
+}
+
+/// Атрибут объекта; без него - TypeError `message` с исходным AttributeError причиной: его дает
+/// и ошибка внутри свойства объекта
+fn attribute<'py>(
+    object: &Bound<'py, PyAny>,
+    name: &Bound<'py, PyString>,
+    message: &str,
+) -> PyResult<Bound<'py, PyAny>> {
+    let py = object.py();
+    object.getattr(name).map_err(|err| {
+        if !err.is_instance_of::<PyAttributeError>(py) {
+            return err;
+        }
+        let error = type_error(message, object);
+        error.set_cause(py, Some(err));
+        error
+    })
 }
 
 /// TypeError с типом полученного значения: «Слово должно быть строкой, а не int»

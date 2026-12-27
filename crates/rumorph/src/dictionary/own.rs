@@ -19,7 +19,8 @@ use crate::alphabet::{Key, MAX_KEY};
 pub struct Sample<'a> {
     /// Словарное слово
     pub word: &'a str,
-    /// Часть речи UD (`"VERB"`): нужна, если у образца лексемы разных частей речи
+    /// Часть речи UD (`"VERB"`): нужна, если у образца лексемы разных частей речи; пустая -
+    /// как без нее
     pub pos: Option<&'a str>,
 }
 
@@ -461,7 +462,7 @@ impl Dictionary {
         let mut found: Vec<&str> = analyses.iter().map(pos).collect();
         found.sort_unstable();
         found.dedup();
-        match sample.pos {
+        match sample.pos.filter(|pos| !pos.is_empty()) {
             Some(wanted) => {
                 analyses.retain(|analysis| pos(analysis) == wanted);
                 if analyses.is_empty() {

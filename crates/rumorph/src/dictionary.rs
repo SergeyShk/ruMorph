@@ -2756,10 +2756,12 @@ pub(super) mod tests {
             ],
             &[],
         );
-        let Err(Error::Word(message)) = both.with_words([("зечь", "печь")]) else {
-            panic!("неоднозначный образец");
-        };
-        assert!(message.contains("NOUN, VERB"), "{message}");
+        for sample in [Sample::from("печь"), Sample::from(("печь", ""))] {
+            let Err(Error::Word(message)) = both.clone().with_words([("зечь", sample)]) else {
+                panic!("неоднозначный образец");
+            };
+            assert!(message.contains("NOUN, VERB"), "{message}");
+        }
         let both = dictionary_of(
             &[
                 (

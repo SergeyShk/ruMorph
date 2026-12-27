@@ -91,8 +91,8 @@ def export(output: Path) -> None:
                 f"{word}\t{pos}\t{lemma}\t{count}\t{capitalized[key]}\t{abbreviated[key]}\n"
             )
     sources = {
-        "release": RELEASE,
-        "treebanks": list(SOURCES),
+        "ud_release": RELEASE,
+        "treebanks": dict.fromkeys(SOURCES, LICENSE),
         "license": LICENSE,
     }
     (output / "sources.json").write_text(json.dumps(sources, ensure_ascii=False), encoding="utf-8")
