@@ -8,6 +8,9 @@ use crate::Error;
 /// Наибольшие размеры из файла: испорченный файл не задает гигабайты
 pub(super) const MAX_DIM: usize = 4096;
 const MAX_ROWS: usize = 1 << 22;
+/// Наибольший вес: у обученных моделей веса меньше 10, а с большими суммы подобранного файла
+/// уходят в бесконечность, и вероятности становятся NaN
+const MAX_WEIGHT: f32 = 1e4;
 
 /// Матрица f32 по строкам
 #[derive(Debug)]
@@ -324,6 +327,10 @@ impl<'a> Reader<'a> {
                         })
                         .collect()
                 };
+                // NaN сравнения тоже не проходит
+                if !data.iter().all(|weight| weight.abs() <= MAX_WEIGHT) {
+                    return Err(invalid(self.what, "вес вне допустимых пределов"));
+                }
                 Ok(Value::Matrix(Matrix { rows, cols, data }))
             }
             3 => {
@@ -546,6 +553,29 @@ pub(crate) mod tests {
             body.extend_from_slice(item.as_bytes());
         }
         body
+    }
+
+    #[test]
+    fn weights_out_of_range() {
+        // Матрица int8 из одной строки: масштаб и два числа
+        let int8 = |scale: f32| {
+            let mut data = vec![2];
+            data.extend(1u32.to_le_bytes());
+            data.extend(2u32.to_le_bytes());
+            data.extend(scale.to_le_bytes());
+            data.extend([100, 156]);
+            let mut reader = Reader {
+                data: &data,
+                at: 0,
+                what: "модели",
+            };
+            reader.value().map(|_| ())
+        };
+        assert!(int8(0.04).is_ok());
+        for scale in [1e37, f32::NAN] {
+            let err = int8(scale).unwrap_err();
+            assert!(err.to_string().contains("вне допустимых"), "{scale}: {err}");
+        }
     }
 
     #[test]

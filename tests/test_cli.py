@@ -48,10 +48,26 @@ def test_formats(tmp_path):
         "Animacy=Inan|Case=Loc|Gender=Masc|Number=Sing",
         "SpaceAfter=No",
     )
+    # Каждый файл токенов - документ, предложения нумеруются подряд
+    tokens = tmp_path / "tokens.txt"
+    tokens.write_text("Да\n", encoding="utf-8")
+    conllu = run("-i", "tokens", "-f", "conllu", str(tokens), str(tokens)).stdout
+    assert [line for line in conllu.splitlines() if line.startswith("#")] == [
+        "# newdoc",
+        "# newpar",
+        "# sent_id = 1",
+        "# text = Да",
+        "# newdoc",
+        "# newpar",
+        "# sent_id = 2",
+        "# text = Да",
+    ]
     sentence = json.loads(run("-f", "jsonl", str(path)).stdout)
     assert sentence["text"] == TEXT.strip()
     first = sentence["tokens"][1]["analyses"][0]
-    assert (first["lemma"], first["pos"], first["feats"]["Tense"], first["labels"]) == (
+    fields = first["word"], first["lemma"], first["pos"], first["feats"]["Tense"], first["labels"]
+    assert fields == (
+        "стали",
         "стать",
         "VERB",
         "Past",

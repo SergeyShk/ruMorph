@@ -34,7 +34,7 @@ In Windows PowerShell 5.1 the `>` redirection and a pipeline (`Get-Content text.
 ## Input { #input }
 
 - `text` - text: a blank line ends a paragraph. Tokens and sentences are found by the segmenter [anySeg](https://github.com/SergeyShk/anySeg) following the conventions of Universal Dependencies on which the context model is trained: hyphenated words by the UD guidelines («кто-то», «Ростова-на-Дону» is five tokens), numbers, dates and times («3,14», «12.10.2026», «12:30»), abbreviations and initials with their period («т. е.», «А. С.»), addresses, mentions and emoji; stress marks and soft hyphens stay in the token. A sentence may run across a line break: anySeg tells a line break inside a sentence from one of the author. A text without blank lines is analyzed in pieces of about 512 KB that end at a sentence boundary, and a line longer than a piece is split at a space: memory does not grow with the length of the input.
-- `tokens` - one token per line, an empty line separates sentences; spaces around the token and everything after a tab are ignored, so a table with the token in the first column works too. Analyze a list of separate words with `--no-context`: otherwise the model takes neighbouring words for a sentence.
+- `tokens` - one token per line, an empty line separates sentences; spaces and invisible characters around the token and everything after a tab are ignored, and a line of invisible characters alone is skipped; a table with the token in the first column works too. Analyze a list of separate words with `--no-context`: otherwise the model takes neighbouring words for a sentence.
 - `conllu` - [CoNLL-U](https://universaldependencies.org/format.html): the LEMMA, UPOS and FEATS columns are filled, while the other columns, comments, multiword tokens and empty nodes stay as they are. anySeg reads the CoNLL-U, as in the `rusyntax` command: a line of other than 10 columns, a wrong word number, a form missing from the `text` comment and a sentence without words are an error with the line number. Such a sentence is written as it is, and in the other formats the forms of its words are analyzed; the analysis goes on, and the sentences of the output follow those of the input.
 
 ``` bash
@@ -56,7 +56,7 @@ Lemmas separated by spaces, a line per sentence; paragraphs are separated by a b
 
 ### conllu
 
-CoNLL-U as anySeg writes it: the number, token, lemma, part of speech and features, the `sent_id` and `text` comments. For the `text` input a file starts with the `newdoc` comment and a paragraph with `newpar`; MISC has `SpaceAfter=No` on a token not followed by a space in its paragraph, `SpacesAfter` when the space is not a single one (`SpacesAfter=\n` is a line break) and `SpacesBefore` on the first token of an indented paragraph. The `text` comment is built from the tokens and the spaces between them on one line, without invisible characters; for the `tokens` input it is the tokens separated by spaces. Tokens, lemmas and the text are in Unicode NFC, as CoNLL-U requires.
+CoNLL-U as anySeg writes it: the number, token, lemma, part of speech and features, the `sent_id` and `text` comments. A file starts with the `newdoc` comment and a paragraph with `newpar` (the sentences of the `tokens` input are one paragraph); MISC has `SpaceAfter=No` on a token not followed by a space in its paragraph, `SpacesAfter` when the space is not a single one (`SpacesAfter=\n` is a line break) and `SpacesBefore` on the first token of an indented paragraph. The `text` comment is built from the tokens and the spaces between them on one line, without invisible characters; for the `tokens` input it is the tokens separated by spaces. Tokens, lemmas and the text are in Unicode NFC, as CoNLL-U requires.
 
 ``` bash
 echo "Мы стали друзьями в ковиде." | rumorph -f conllu
@@ -92,7 +92,7 @@ echo "Мы стали друзьями." | rumorph -f tsv
 
 ### jsonl
 
-[JSON Lines](https://jsonlines.org/): a sentence per line - the text (when the input has it) and the tokens with all their analyses: the lemma, part of speech, features, labels, probability and [source of the analysis](analysis.md). Below is one line of output formatted for reading, with two of the six analyses of «стали».
+[JSON Lines](https://jsonlines.org/): a sentence per line - the text (when the input has it) and the tokens with all their analyses: the word in its standard spelling (with «ё»), the lemma, part of speech, features, labels, probability and [source of the analysis](analysis.md). Below is one line of output formatted for reading, with two of the six analyses of «стали».
 
 ``` bash
 echo "Мы стали" | rumorph -f jsonl
@@ -103,13 +103,13 @@ echo "Мы стали" | rumorph -f jsonl
   "text": "Мы стали",
   "tokens": [
     {"word": "Мы", "analyses": [
-      {"lemma": "мы", "pos": "PRON", "feats": {"Case": "Nom", "Number": "Plur", "Person": "1", "PronType": "Prs"},
+      {"word": "мы", "lemma": "мы", "pos": "PRON", "feats": {"Case": "Nom", "Number": "Plur", "Person": "1", "PronType": "Prs"},
        "labels": [], "prob": 1, "source": "dictionary"}
     ]},
     {"word": "стали", "analyses": [
-      {"lemma": "стать", "pos": "VERB", "feats": {"Aspect": "Perf", "Mood": "Ind", "Number": "Plur", "Tense": "Past", "VerbForm": "Fin", "Voice": "Act"},
+      {"word": "стали", "lemma": "стать", "pos": "VERB", "feats": {"Aspect": "Perf", "Mood": "Ind", "Number": "Plur", "Tense": "Past", "VerbForm": "Fin", "Voice": "Act"},
        "labels": ["intr"], "prob": 0.9999998067807299, "source": "dictionary"},
-      {"lemma": "сталь", "pos": "NOUN", "feats": {"Animacy": "Inan", "Case": "Gen", "Gender": "Fem", "Number": "Sing"},
+      {"word": "стали", "lemma": "сталь", "pos": "NOUN", "feats": {"Animacy": "Inan", "Case": "Gen", "Gender": "Fem", "Number": "Sing"},
        "labels": [], "prob": 0.00000011791805843300896, "source": "dictionary"}
     ]}
   ]
